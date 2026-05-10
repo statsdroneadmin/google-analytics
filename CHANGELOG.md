@@ -10,6 +10,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.1.1] — `/auth/finish` workaround for middleware-blocked OAuth callback
+
+### Added
+
+- **`GET /auth/finish?state=...&code=...`** — auth-gated mirror of `/auth/callback`. Workaround for NousViz core's auth middleware blocking the unauthenticated Google redirect at `/auth/callback`. Operator copies the URL Google sent them to (which returned `401 Authentication required`), changes `/auth/callback` → `/auth/finish`, opens it in their logged-in browser tab. Same logic as the original callback; auth check is satisfied by the operator's own session cookie attaching to a same-origin GET. State token TTL (10 min) still applies — get the URL from the browser bar and visit `/auth/finish` quickly.
+- The `/auth/callback` route stays in place. When core ships a public-route exemption for plugin OAuth callbacks, that route will start working and `/auth/finish` becomes deprecated.
+
+### Notes
+
+- Single shared `_complete_oauth(code, state, error)` helper drives both routes — same state validation, code exchange, token storage, account summary fetch.
+
+---
+
 ## [0.1.0] — Initial release: GA4 + LLM referrer analytics
 
 ### Added

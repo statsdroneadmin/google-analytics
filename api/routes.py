@@ -109,7 +109,7 @@ def health_check(_: str = Depends(_require_analyst)) -> dict[str, Any]:
             sel = cur.fetchone()
         return {
             "plugin": PLUGIN_SLUG,
-            "version": "0.1.0",
+            "version": "0.1.1",
             "ok": True,
             "properties_count": props_n,
             "sessions_rows_count": rows_n,
@@ -165,20 +165,11 @@ def auth_start(request: Request, identity: str = Depends(_require_analyst)) -> d
 # ── OAuth: callback ─────────────────────────────────────────────────────────
 
 
-@router.get(f"{BASE}/auth/callback")
-def auth_callback(
-    code: str = Query(...),
-    state: str = Query(...),
-    error: str | None = Query(None),
-):
-    """Google redirects the operator's browser here after consent.
-
-    NOTE: this route is intentionally NOT auth-gated. Google's
-    redirect lands the operator at this URL with a fresh browser
-    request — the session cookie may or may not be attached depending
-    on browser flow. Validation is via the CSRF state token we minted
-    in /auth/start; an attacker who didn't initiate the flow can't
-    forge a valid state.
+def _complete_oauth(code: str, state: str, error: str | None):
+    """Shared OAuth completion logic — used by both /auth/callback (the
+    direct Google-redirect path, currently blocked by core's auth
+    middleware) and /auth/finish (workaround the operator visits
+    themselves from a logged-in browser tab).
     """
     from google_analytics_client import (
         AdminClient,
@@ -262,6 +253,39 @@ def auth_callback(
         url=f"/plugin/{PLUGIN_SLUG}/settings?oauth=connected",
         status_code=303,
     )
+
+
+@router.get(f"{BASE}/auth/callback")
+def auth_callback(
+    code: str = Query(...),
+    state: str = Query(...),
+    error: str | None = Query(None),
+):
+    """Direct Google-redirect path. Currently blocked by NousViz core's
+    auth middleware (Google's redirect doesn't carry a session cookie).
+    Use /auth/finish as a workaround until core ships a public-route
+    exemption for plugin OAuth callbacks."""
+    return _complete_oauth(code=code, state=state, error=error)
+
+
+@router.get(f"{BASE}/auth/finish")
+def auth_finish(
+    code: str = Query(...),
+    state: str = Query(...),
+    error: str | None = Query(None),
+    _: str = Depends(_require_analyst),
+):
+    """Workaround for the middleware blocking /auth/callback.
+
+    Operator copies the URL Google redirected them to (which 401'd),
+    changes `/auth/callback` → `/auth/finish`, opens it in their
+    logged-in browser tab. Same logic as /auth/callback, but
+    auth-gated so middleware accepts the request, and the operator's
+    own session cookie satisfies the auth check.
+
+    Will be removed once tickets/B-NNN-oauth-callback-public-route.md
+    ships in core."""
+    return _complete_oauth(code=code, state=state, error=error)
 
 
 def _store_account_summaries(summaries: list[dict[str, Any]]) -> None:
