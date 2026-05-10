@@ -1,56 +1,75 @@
 """
 api/routes.py — HTTP routes for google-analytics.
 
-Routes are mounted at /api/plugins/<slug>/* by the plugin loader. The
-file MUST export a `router` variable (a FastAPI APIRouter).
+Routes:
+  GET  /health-check                — version + counts (analyst auth)
+  POST /auth/start                  — kicks off OAuth dance, returns Google's consent URL
+  GET  /auth/callback               — Google redirects here after user authorizes
+  POST /sync-now                    — enqueue a manual sync (analyst)
+  GET  /properties                  — list GA4 properties the connected user has access to
+  POST /properties/{id}/select      — set a property as the current sync target
 
-Patterns demonstrated here:
-- DictCursor used correctly: DictCursor(conn.cursor()), NOT
-  conn.cursor(cursor_factory=DictCursor). See appendix-gotchas.md G-2.
-- Action handlers that write job_runs rows so the setup-checklist
-  predicates flip. See docs/06-sync-and-jobs.md.
-- Parameterised queries always — never f-strings, never .format().
-- Structured logging via log_event for failures.
+OAuth dance flow:
+  1. Operator clicks "Connect with Google" → POSTs to /auth/start
+  2. We mint a CSRF state token, save in ga_oauth_state, build Google's
+     auth URL with state= parameter, return URL in the response
+  3. Frontend opens that URL in a new tab
+  4. User authorizes, Google redirects browser to /auth/callback?code=...&state=...
+  5. We validate state, exchange code for tokens, store tokens in
+     ga_sync_state, fetch accountSummaries, write to ga_properties,
+     redirect browser back to /plugin/google-analytics/settings
 
-Reference: docs/03-data-and-routes.md
+Reference: docs/03-data-and-routes.md, google_analytics_integration_requirements.docx
 """
 
 from __future__ import annotations
 
 import json
+import sys
 import time
-import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse
 
-# SDK contract — never import from apps.*. Bare imports on purpose: a defensive
-# try/except ImportError demotes a hard load failure into a silent runtime
-# crash. The plugin loader surfaces real import errors in
-# /system/logs?source=plugin_loader. See docs/07-shipping-and-operator-flow.md.
-from nousviz_sdk import get_pg_conn, DictCursor, log_event
+from nousviz_sdk import (
+    get_pg_conn,
+    DictCursor,
+    get_credential,
+    log_event,
+)
+from nousviz_sdk.settings import get_connection_field
+
+
+_PLUGIN_SRC = Path(__file__).resolve().parent.parent / "src"
+if str(_PLUGIN_SRC) not in sys.path:
+    sys.path.insert(0, str(_PLUGIN_SRC))
 
 
 router = APIRouter()
 PLUGIN_SLUG = "google-analytics"
 BASE = f"/plugins/{PLUGIN_SLUG}"
 
+# Discard OAuth state tokens older than this. Long enough for the operator
+# to take a coffee break mid-OAuth, short enough that an attacker can't
+# replay a stolen state token a week later.
+OAUTH_STATE_TTL_SECONDS = 600
+
+
+def _require_analyst(request: Request) -> str:
+    identity = getattr(request.state, "user_identity", None)
+    if not identity:
+        raise HTTPException(status_code=401, detail="Auth required")
+    return identity
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _record_action_run(
-    *, job_id: str, status: str, duration_ms: int, detail: dict[str, Any]
-) -> None:
-    """Write a job_runs row so action handlers advance the setup checklist.
-
-    `last_test_success` predicate looks at the most recent terminal status
-    of any job_runs row matching `sync:<slug>` OR `hook:<slug>:*`. This
-    helper writes a `hook:<slug>:test_connection` row when the test action
-    fires.
-    """
+def _record_action_run(*, job_id: str, status: str, duration_ms: int, detail: dict[str, Any]) -> None:
     try:
         with get_pg_conn() as conn:
             cur = conn.cursor()
@@ -66,113 +85,273 @@ def _record_action_run(
             )
             conn.commit()
     except Exception as exc:
-        # Don't bring down the action just because audit logging failed.
-        log_event(
-            "warning",
-            f"Failed to write job_runs row for {job_id}",
-            detail={"error": str(exc)},
-        )
+        log_event("warning", f"Failed to write job_runs row for {job_id}", detail={"error": str(exc)})
 
 
 # ── Health ──────────────────────────────────────────────────────────────────
 
 
 @router.get(f"{BASE}/health-check")
-def health_check() -> dict[str, Any]:
-    """Liveness endpoint. Operators / scripts hit this to confirm the
-    deployed version of the plugin matches what was tagged. See
-    docs/08-sop-and-discipline.md "Verify deployed = tagged".
-    """
+def health_check(_: str = Depends(_require_analyst)) -> dict[str, Any]:
+    """Liveness + version + row counts. Auth-gated per v0.3.5 SDK guidance
+    (skeleton health_check needs Depends(_require_analyst) — even diagnostic
+    routes can leak telemetry to unauthenticated callers)."""
     try:
         with get_pg_conn() as conn:
             cur = conn.cursor()
-            cur.execute("SELECT count(*) FROM goog_items")
-            (n,) = cur.fetchone()
+            cur.execute("SELECT count(*) FROM ga_properties")
+            (props_n,) = cur.fetchone()
+            cur.execute("SELECT count(*) FROM ga_sessions_daily")
+            (rows_n,) = cur.fetchone()
+            cur.execute("""
+                SELECT property_id FROM ga_properties WHERE is_selected LIMIT 1
+            """)
+            sel = cur.fetchone()
         return {
             "plugin": PLUGIN_SLUG,
-            "version": "0.1.0",   # bump alongside plugin.yaml.version
+            "version": "0.1.0",
             "ok": True,
-            "items_count": n,
+            "properties_count": props_n,
+            "sessions_rows_count": rows_n,
+            "selected_property_id": sel[0] if sel else None,
             "as_of": _now_iso(),
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Health check failed: {e}")
 
 
-# ── Action: Test connection ─────────────────────────────────────────────────
+# ── OAuth: start ────────────────────────────────────────────────────────────
 
 
-@router.post(f"{BASE}/test-connection")
-def test_connection() -> dict[str, Any]:
-    """Probe the external source. Writes a job_runs row so the operator's
-    setup checklist's `last_test_success` predicate flips.
+@router.post(f"{BASE}/auth/start")
+def auth_start(request: Request, identity: str = Depends(_require_analyst)) -> dict[str, Any]:
+    """First leg of the OAuth dance — mint a CSRF state token, save it,
+    build Google's consent URL, return the URL for the frontend to open."""
+    from google_analytics_client import build_auth_url, make_state_token
 
-    Replace the body with a real probe. The skeleton just touches the
-    database to demonstrate the action contract.
-    """
-    started = time.monotonic()
-
-    try:
-        with get_pg_conn() as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT 1")
-            cur.fetchone()
-    except Exception as e:
-        cls = e.__class__.__name__
-        msg = str(e)
-        tb = traceback.format_exc()[-1500:]
-        duration_ms = int((time.monotonic() - started) * 1000)
-
-        _record_action_run(
-            job_id=f"hook:{PLUGIN_SLUG}:test_connection",
-            status="error",
-            duration_ms=duration_ms,
-            detail={"stage": "probe", "error": f"{cls}: {msg}", "traceback_tail": tb},
-        )
-        log_event(
-            "error",
-            f"Test connection failed: {cls}",
-            detail={"error": msg, "traceback_tail": tb},
-        )
+    client_id    = get_connection_field(PLUGIN_SLUG, "client_id")
+    redirect_uri = get_connection_field(PLUGIN_SLUG, "redirect_uri")
+    if not client_id or not redirect_uri:
         return {
             "ok": False,
-            "level": "error",
-            "toast": f"Test connection: {cls}: {msg[:100]}",
+            "level": "warning",
+            "toast": "OAuth Client ID + Redirect URI must be saved before clicking Connect.",
         }
 
-    duration_ms = int((time.monotonic() - started) * 1000)
-    _record_action_run(
-        job_id=f"hook:{PLUGIN_SLUG}:test_connection",
-        status="success",
-        duration_ms=duration_ms,
-        detail={"stage": "probe", "ok": True},
-    )
+    state = make_state_token()
+    with get_pg_conn() as conn:
+        cur = conn.cursor()
+        # Sweep stale state tokens before insert.
+        cur.execute(
+            "DELETE FROM ga_oauth_state WHERE created_at < now() - interval '%s seconds'",
+            (OAUTH_STATE_TTL_SECONDS,),
+        )
+        cur.execute(
+            "INSERT INTO ga_oauth_state (state_token, user_identity) VALUES (%s, %s)",
+            (state, identity),
+        )
+        conn.commit()
+
+    url = build_auth_url(client_id=client_id, redirect_uri=redirect_uri, state=state)
+    log_event("info", "OAuth dance started", detail={"user": identity})
     return {
         "ok": True,
         "level": "info",
-        "toast": "Connection OK",
-        "duration_ms": duration_ms,
+        "toast": "Opening Google's consent screen…",
+        "navigate": url,   # frontend handles opening in a new tab if needed
     }
 
 
-# ── Action: Run sync ────────────────────────────────────────────────────────
+# ── OAuth: callback ─────────────────────────────────────────────────────────
+
+
+@router.get(f"{BASE}/auth/callback")
+def auth_callback(
+    code: str = Query(...),
+    state: str = Query(...),
+    error: str | None = Query(None),
+):
+    """Google redirects the operator's browser here after consent.
+
+    NOTE: this route is intentionally NOT auth-gated. Google's
+    redirect lands the operator at this URL with a fresh browser
+    request — the session cookie may or may not be attached depending
+    on browser flow. Validation is via the CSRF state token we minted
+    in /auth/start; an attacker who didn't initiate the flow can't
+    forge a valid state.
+    """
+    from google_analytics_client import (
+        AdminClient,
+        GoogleAnalyticsError,
+        exchange_code_for_tokens,
+    )
+    from google_analytics_sync import _write_oauth_tokens
+
+    if error:
+        log_event("warning", "OAuth callback returned error", detail={"error": error})
+        return RedirectResponse(
+            url=f"/plugin/{PLUGIN_SLUG}/settings?oauth_error={error}",
+            status_code=303,
+        )
+
+    # Validate + consume the state token
+    with get_pg_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            DELETE FROM ga_oauth_state
+            WHERE state_token = %s
+              AND created_at >= now() - interval '%s seconds'
+            RETURNING user_identity
+            """,
+            (state, OAUTH_STATE_TTL_SECONDS),
+        )
+        row = cur.fetchone()
+        conn.commit()
+    if not row:
+        log_event("warning", "OAuth callback received unknown / stale state token")
+        return RedirectResponse(
+            url=f"/plugin/{PLUGIN_SLUG}/settings?oauth_error=invalid_state",
+            status_code=303,
+        )
+
+    # Exchange code for tokens
+    client_id     = get_connection_field(PLUGIN_SLUG, "client_id")
+    client_secret = get_credential(PLUGIN_SLUG, "client_secret")
+    redirect_uri  = get_connection_field(PLUGIN_SLUG, "redirect_uri")
+    if not client_id or not client_secret or not redirect_uri:
+        return RedirectResponse(
+            url=f"/plugin/{PLUGIN_SLUG}/settings?oauth_error=missing_credentials",
+            status_code=303,
+        )
+
+    try:
+        tokens = exchange_code_for_tokens(
+            code=code,
+            client_id=client_id,
+            client_secret=client_secret,
+            redirect_uri=redirect_uri,
+        )
+    except GoogleAnalyticsError as e:
+        log_event("error", "OAuth code exchange failed", detail={"error": str(e), "status": e.status_code})
+        return RedirectResponse(
+            url=f"/plugin/{PLUGIN_SLUG}/settings?oauth_error=token_exchange_failed",
+            status_code=303,
+        )
+
+    expiry = time.time() + int(tokens.get("expires_in", 3600))
+    _write_oauth_tokens({
+        "access_token":  tokens.get("access_token", ""),
+        "refresh_token": tokens.get("refresh_token", ""),
+        "expiry":        expiry,
+        "scope":         tokens.get("scope", ""),
+        "token_type":    tokens.get("token_type", "Bearer"),
+    })
+
+    # Pull account summaries so the operator can pick a property next
+    try:
+        admin = AdminClient(access_token=tokens["access_token"])
+        summaries = admin.list_account_summaries()
+        _store_account_summaries(summaries)
+    except GoogleAnalyticsError as e:
+        log_event("warning", "Could not fetch accountSummaries on callback", detail={"error": str(e)})
+        # Not fatal — operator can re-fetch via /properties later
+
+    log_event("info", "OAuth dance completed successfully")
+    return RedirectResponse(
+        url=f"/plugin/{PLUGIN_SLUG}/settings?oauth=connected",
+        status_code=303,
+    )
+
+
+def _store_account_summaries(summaries: list[dict[str, Any]]) -> None:
+    """Walk /accountSummaries response, upsert ga_properties rows."""
+    with get_pg_conn() as conn:
+        cur = conn.cursor()
+        for acc in summaries:
+            account_id = acc.get("name", "").replace("accountSummaries/", "")
+            account_name = acc.get("displayName", "")
+            for prop in acc.get("propertySummaries") or []:
+                # property name comes back as "properties/123456789" — we
+                # store just the numeric ID since that's what runReport wants.
+                prop_full = prop.get("property", "")
+                prop_id = prop_full.replace("properties/", "")
+                if not prop_id:
+                    continue
+                cur.execute(
+                    """
+                    INSERT INTO ga_properties
+                        (property_id, account_id, account_name, property_name,
+                         raw_data, last_synced_at)
+                    VALUES (%s, %s, %s, %s, %s::jsonb, now())
+                    ON CONFLICT (property_id) DO UPDATE SET
+                        account_id     = EXCLUDED.account_id,
+                        account_name   = EXCLUDED.account_name,
+                        property_name  = EXCLUDED.property_name,
+                        raw_data       = EXCLUDED.raw_data,
+                        last_synced_at = now()
+                    """,
+                    (
+                        prop_id,
+                        account_id,
+                        account_name,
+                        prop.get("displayName", ""),
+                        json.dumps(prop),
+                    ),
+                )
+        conn.commit()
+
+
+# ── Properties (for the dropdown on Settings) ──────────────────────────────
+
+
+@router.get(f"{BASE}/properties")
+def list_properties(_: str = Depends(_require_analyst)) -> dict[str, Any]:
+    """Returns GA4 properties + the current selection. Powers a dropdown
+    on the Settings tab. Empty list before OAuth completes."""
+    with get_pg_conn() as conn:
+        cur = DictCursor(conn.cursor())
+        cur.execute("""
+            SELECT property_id, account_id, account_name, property_name, is_selected
+            FROM ga_properties
+            ORDER BY account_name, property_name
+        """)
+        rows = [dict(r) for r in cur.fetchall()]
+    return {"properties": rows, "as_of": _now_iso()}
+
+
+@router.post(f"{BASE}/properties/{{property_id}}/select")
+def select_property(property_id: str, _: str = Depends(_require_analyst)) -> dict[str, Any]:
+    """Mark one property as the current sync target. is_selected is
+    cleared on all others — single-property sync in v0.1.0."""
+    with get_pg_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("UPDATE ga_properties SET is_selected = false WHERE is_selected")
+        cur.execute(
+            "UPDATE ga_properties SET is_selected = true WHERE property_id = %s RETURNING property_name",
+            (property_id,),
+        )
+        row = cur.fetchone()
+        conn.commit()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Property {property_id} not found")
+    return {
+        "ok": True,
+        "level": "info",
+        "toast": f"Selected '{row[0]}'. Click Run sync to pull data.",
+        "selected_property_id": property_id,
+    }
+
+
+# ── Run sync ────────────────────────────────────────────────────────────────
 
 
 @router.post(f"{BASE}/sync-now")
-def sync_now() -> dict[str, Any]:
-    """Enqueue a sync. Plugin declares execution_mode: async, so this
-    inserts a queued job_runs row; the jobs-worker claims it. Returns
-    immediately — never call the sync function directly from a route
-    (10-minute HTTP timeout will kill long syncs).
-    """
+def sync_now(_: str = Depends(_require_analyst)) -> dict[str, Any]:
     job_id = f"sync:{PLUGIN_SLUG}"
-
     try:
         with get_pg_conn() as conn:
             cur = conn.cursor()
-
-            # Defence-in-depth check (concurrency_policy: skip_if_running
-            # also prevents this at the scheduler level).
             cur.execute(
                 """
                 SELECT EXISTS (
@@ -187,10 +366,9 @@ def sync_now() -> dict[str, Any]:
             if active:
                 return {
                     "level": "warning",
-                    "toast": "A sync is already running. Watch the Overview tab.",
-                    "navigate": f"/plugin/{PLUGIN_SLUG}/overview",
+                    "toast": "A sync is already running.",
+                    "navigate": f"/plugin/{PLUGIN_SLUG}/llm_traffic",
                 }
-
             cur.execute(
                 """
                 INSERT INTO job_runs (job_id, status, source, started_at, details)
@@ -205,130 +383,10 @@ def sync_now() -> dict[str, Any]:
                 raise RuntimeError("INSERT into job_runs returned no row")
             run_id = row[0]
             conn.commit()
-
         return {
             "level": "info",
-            "toast": f"Sync queued (job #{run_id}). Watch the Overview tab.",
-            "navigate": f"/plugin/{PLUGIN_SLUG}/overview",
+            "toast": f"Sync queued (job #{run_id}). Initial backfill is 90 days; may take a few minutes.",
+            "navigate": f"/plugin/{PLUGIN_SLUG}/llm_traffic",
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Could not enqueue sync: {e}")
-
-
-# ── Data routes ─────────────────────────────────────────────────────────────
-
-
-@router.get(f"{BASE}/overview")
-def overview() -> dict[str, Any]:
-    """One fetch returns everything the Overview dashboard needs.
-    Custom widgets (SDIKpiCard, SDIKpiGrid in real plugins) read from
-    here so a single network round-trip populates a whole panel.
-    """
-    with get_pg_conn() as conn:
-        cur = DictCursor(conn.cursor())   # Correct DictCursor pattern (G-2)
-
-        cur.execute("""
-            SELECT
-                COUNT(*)                                AS total_items,
-                COUNT(*) FILTER (WHERE is_active)       AS active_items,
-                COUNT(*) FILTER (WHERE NOT is_active)   AS inactive_items,
-                ROUND(AVG(score), 1)                    AS avg_score,
-                MAX(synced_at)                          AS last_synced
-            FROM goog_items
-        """)
-        stats = dict(cur.fetchone() or {})
-
-        cur.execute("""
-            SELECT
-                COALESCE(NULLIF(category, ''), '(uncategorized)') AS category,
-                COUNT(*) AS count
-            FROM goog_items
-            GROUP BY COALESCE(NULLIF(category, ''), '(uncategorized)')
-            ORDER BY count DESC
-            LIMIT 10
-        """)
-        by_category = [dict(r) for r in cur.fetchall()]
-
-    # Make timestamps JSON-serialisable
-    if stats.get("last_synced") and hasattr(stats["last_synced"], "isoformat"):
-        stats["last_synced"] = stats["last_synced"].isoformat()
-
-    return {
-        "stats": stats,
-        "by_category": by_category,
-        "data_as_of": _now_iso(),
-    }
-
-
-@router.get(f"{BASE}/items")
-def items(
-    limit:  int = Query(50, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
-    search: str | None = Query(None),
-    category: str | None = Query(None),
-    active_only: bool = Query(False),
-    sort: str = Query("name"),
-    sort_dir: str = Query("asc"),
-) -> dict[str, Any]:
-    """Filterable + paginated list of items. Used by the
-    SDIProgramsTable-style table widget pattern.
-
-    Allowlist sort columns + sort direction to prevent SQL injection
-    via `sort` query param.
-    """
-    SAFE_SORT = {"name", "category", "score", "synced_at"}
-    safe_sort = sort if sort in SAFE_SORT else "name"
-    safe_dir = "DESC" if sort_dir.upper() == "DESC" else "ASC"
-
-    where = ["1=1"]
-    params: list = []
-
-    if search:
-        where.append("name ILIKE %s")
-        params.append(f"%{search}%")
-    if category:
-        where.append("category = %s")
-        params.append(category)
-    if active_only:
-        where.append("is_active = true")
-
-    where_sql = " AND ".join(where)
-
-    with get_pg_conn() as conn:
-        cur = DictCursor(conn.cursor())
-        cur.execute(
-            f"""
-            SELECT id, external_id, name, category, score, is_active,
-                   synced_at
-            FROM goog_items
-            WHERE {where_sql}
-            ORDER BY {safe_sort} {safe_dir} NULLS LAST
-            LIMIT %s OFFSET %s
-            """,
-            (*params, limit, offset),
-        )
-        rows = [dict(r) for r in cur.fetchall()]
-
-        cur.execute(f"SELECT COUNT(*) AS n FROM goog_items WHERE {where_sql}", params)
-        total = cur.fetchone()["n"]
-
-    for r in rows:
-        if r.get("synced_at") and hasattr(r["synced_at"], "isoformat"):
-            r["synced_at"] = r["synced_at"].isoformat()
-
-    return {"rows": rows, "total": total, "data_as_of": _now_iso()}
-
-
-@router.get(f"{BASE}/items/filters")
-def items_filters() -> dict[str, Any]:
-    """Returns dropdown options for filter controls. Read once at widget
-    mount time."""
-    with get_pg_conn() as conn:
-        cur = DictCursor(conn.cursor())
-        cur.execute(
-            "SELECT DISTINCT category FROM goog_items "
-            "WHERE category IS NOT NULL AND category != '' "
-            "ORDER BY category"
-        )
-        categories = [r["category"] for r in cur.fetchall()]
-    return {"categories": categories}

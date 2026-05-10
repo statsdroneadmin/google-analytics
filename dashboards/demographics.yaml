@@ -1,0 +1,120 @@
+name: demographics
+label: Demographics
+description: GA4 traffic by country + device category (dash4 mockup)
+db_engine: postgres
+hide_period: true
+
+panels:
+  - id: total_sessions_30d
+    type: stat
+    label: Sessions (30d, all sources)
+    query: |
+      SELECT COALESCE(SUM(sessions), 0)::int AS value
+      FROM ga_sessions_daily
+      WHERE date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+  - id: total_users_30d
+    type: stat
+    label: Total users (30d)
+    query: |
+      SELECT COALESCE(SUM(total_users), 0)::int AS value
+      FROM ga_sessions_daily
+      WHERE date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+  - id: countries_count
+    type: stat
+    label: Countries with traffic (30d)
+    query: |
+      SELECT COUNT(DISTINCT country)::int AS value
+      FROM ga_sessions_daily
+      WHERE country != ''
+        AND date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+widgets:
+  # Sessions by country (dash4 left side — would be a world map but
+  # we don't have a map widget in v0.1.0; using a horizontal bar
+  # ranked top 25 instead. v0.2.0+ could ship a custom map widget.)
+  - type: bar_chart
+    position: { row: 1, col: 0, width: 4 }
+    config:
+      title: Sessions by country (top 25, last 30 days)
+      custom_sql: |
+        SELECT
+          country,
+          SUM(sessions)::int AS sessions
+        FROM ga_sessions_daily
+        WHERE country != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY country
+        ORDER BY sessions DESC
+        LIMIT 25
+      x: country
+      y: [sessions]
+      labels: ["Sessions"]
+      fallback_empty: true
+
+  # Performance metrics by country (dash4 right — sortable table with
+  # sessions, total users, active users, key events)
+  - type: table
+    position: { row: 2, col: 0, width: 4 }
+    config:
+      title: Performance metrics by country (last 30 days)
+      custom_sql: |
+        SELECT
+          country,
+          SUM(sessions)::int       AS sessions,
+          SUM(total_users)::int    AS total_users,
+          SUM(active_users)::int   AS active_users,
+          SUM(key_events)::int     AS key_events
+        FROM ga_sessions_daily
+        WHERE country != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY country
+        ORDER BY sessions DESC
+      columns:
+        - { field: country,       label: "Country" }
+        - { field: sessions,      label: "Sessions" }
+        - { field: total_users,   label: "Total users" }
+        - { field: active_users,  label: "Active users" }
+        - { field: key_events,    label: "Key events" }
+      fallback_empty: true
+
+  # Sessions by device category (a bonus panel — GA4 dimension we collect)
+  - type: bar_chart
+    position: { row: 3, col: 0, width: 2 }
+    config:
+      title: Sessions by device category (last 30 days)
+      custom_sql: |
+        SELECT
+          device_category,
+          SUM(sessions)::int AS sessions
+        FROM ga_sessions_daily
+        WHERE device_category != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY device_category
+        ORDER BY sessions DESC
+      x: device_category
+      y: [sessions]
+      labels: ["Sessions"]
+      fallback_empty: true
+
+  # Daily sessions trend (across all sources, not LLM-only)
+  - type: line_chart
+    position: { row: 3, col: 2, width: 2 }
+    config:
+      title: Daily sessions trend (last 90 days)
+      custom_sql: |
+        SELECT
+          to_char(date, 'YYYY-MM-DD') AS day,
+          SUM(sessions)::int          AS sessions
+        FROM ga_sessions_daily
+        WHERE date >= CURRENT_DATE - INTERVAL '90 days'
+        GROUP BY date
+        ORDER BY date
+      x: day
+      y: [sessions]
+      labels: ["Sessions"]
+      fallback_empty: true

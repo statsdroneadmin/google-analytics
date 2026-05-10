@@ -1,0 +1,148 @@
+name: llm_traffic
+label: LLM Traffic
+description: GA4 traffic from LLM referrers (ChatGPT, Gemini, Perplexity, etc.)
+db_engine: postgres
+hide_period: true
+
+# Stat-tile strip drives the 5 KPI cards from dash1 mockup.
+# 30-day window, all dimensions WHERE is_llm_referrer=true.
+
+panels:
+  - id: llm_sessions
+    type: stat
+    label: LLM Sessions
+    query: |
+      SELECT COALESCE(SUM(sessions), 0)::int AS value
+      FROM ga_sessions_daily
+      WHERE is_llm_referrer = true
+        AND date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+  - id: llm_engaged_sessions
+    type: stat
+    label: LLM Engaged sessions
+    query: |
+      SELECT COALESCE(SUM(engaged_sessions), 0)::int AS value
+      FROM ga_sessions_daily
+      WHERE is_llm_referrer = true
+        AND date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+  - id: llm_key_events
+    type: stat
+    label: Key events from LLMs
+    query: |
+      SELECT COALESCE(SUM(key_events), 0)::int AS value
+      FROM ga_sessions_daily
+      WHERE is_llm_referrer = true
+        AND date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+  - id: llm_session_key_event_rate
+    type: stat
+    label: Session key event rate
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          COALESCE(SUM(key_events), 0)::numeric AS keys,
+          NULLIF(SUM(sessions), 0)::numeric AS sess
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = true
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN sess IS NULL THEN NULL
+                  ELSE ROUND((keys / sess) * 100, 2) END AS value
+      FROM d
+    fallback_empty: true
+
+  - id: llm_avg_session_duration
+    type: stat
+    label: Avg session duration (sec)
+    query: |
+      WITH d AS (
+        SELECT
+          SUM(average_session_duration * sessions) AS dur_total,
+          NULLIF(SUM(sessions), 0)::numeric AS sess
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = true
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN sess IS NULL THEN NULL
+                  ELSE ROUND(dur_total / sess, 1) END AS value
+      FROM d
+    fallback_empty: true
+
+
+widgets:
+  # Traffic metrics by LLM referrer (dash2 left side — bar chart per referrer)
+  - type: bar_chart
+    position: { row: 1, col: 0, width: 2 }
+    config:
+      title: Traffic metrics by LLM referrer
+      custom_sql: |
+        SELECT
+          llm_referrer_label AS referrer,
+          SUM(sessions)::int           AS sessions,
+          SUM(engaged_sessions)::int   AS engaged_sessions,
+          SUM(key_events)::int         AS key_events
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = true
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY llm_referrer_label
+        ORDER BY sessions DESC
+        LIMIT 20
+      x: referrer
+      y: [sessions, engaged_sessions, key_events]
+      labels: ["Sessions", "Engaged sessions", "Key events"]
+      fallback_empty: true
+
+  # LLM Session trend over time (dash2 right side — line over date range)
+  - type: line_chart
+    position: { row: 1, col: 2, width: 2 }
+    config:
+      title: LLM Session trend over time (last 30 days)
+      custom_sql: |
+        SELECT
+          to_char(date, 'YYYY-MM-DD') AS day,
+          SUM(sessions)::int          AS sessions
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = true
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY date
+        ORDER BY date
+      x: day
+      y: [sessions]
+      labels: ["Sessions"]
+      fallback_empty: true
+
+  # Landing pages by LLM referrer (dash3 — full table)
+  - type: table
+    position: { row: 2, col: 0, width: 4 }
+    config:
+      title: Landing pages by LLM referrer (last 30 days)
+      custom_sql: |
+        SELECT
+          landing_page                     AS landing_page,
+          llm_referrer_label               AS llm_referrer,
+          SUM(sessions)::int               AS sessions,
+          SUM(engaged_sessions)::int       AS engaged_sessions,
+          SUM(key_events)::int             AS key_events,
+          ROUND(
+            SUM(average_session_duration * sessions) / NULLIF(SUM(sessions), 0)::numeric,
+            1
+          )                                AS avg_session_duration
+        FROM ga_landing_pages_daily
+        WHERE llm_referrer_label != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY landing_page, llm_referrer_label
+        ORDER BY sessions DESC
+        LIMIT 100
+      columns:
+        - { field: landing_page,             label: "Landing page" }
+        - { field: llm_referrer,             label: "LLM Referrer" }
+        - { field: sessions,                 label: "Sessions" }
+        - { field: engaged_sessions,         label: "Engaged sessions" }
+        - { field: key_events,               label: "Key events" }
+        - { field: avg_session_duration,     label: "Avg session duration (sec)" }
+      fallback_empty: true
