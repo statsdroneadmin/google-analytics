@@ -153,11 +153,52 @@ Also bundling Joe's `real_user_id` tightening (per [[oauth-user-id-shape]] memor
 
 ---
 
+### v0.1.4 — LLM × GEO panels, quality KPIs, Non-LLM Traffic dashboard
+
+**Ticket.** Operator observation: the GEO data on the Demographics tab covers all traffic; the LLM Traffic tab covers LLM-filtered data but doesn't break out by country. Quality-of-LLM-traffic metrics (bounce rate, engagement rate) are synced (`ga_sessions_daily.bounce_rate`, `engaged_sessions`) but not surfaced anywhere. Goal: let the operator answer "where are my ChatGPT visitors coming from?" and "how engaged is LLM traffic vs. non-LLM?" without leaving the plugin.
+
+The "All / LLM / Non-LLM" toggle the operator asked for would ideally be a filter widget on Demographics, but declarative dashboards can't host runtime filter pills — that's v0.2.0 widget work (already in PLAN.md). Pragmatic v0.1.4 alternative: ship a parallel **Non-LLM Traffic** dashboard so the operator has three side-by-side comparison points (Demographics = All, LLM Traffic = LLM-only, Non-LLM Traffic = inverse). When v0.2.0 ships the toggle, retire the Non-LLM mirror dashboard.
+
+**Plan.**
+1. **LLM Traffic dashboard** (`dashboards/llm_traffic.yaml`):
+   - Add 2 new KPI stat tiles: **LLM Bounce Rate (%)** and **LLM Engagement Rate (%)**.
+   - Add new bar-chart panel: **"LLM Sessions by country (top 25, last 30 days)"** — WHERE is_llm_referrer = true, GROUP BY country.
+   - Add new table panel: **"LLM sessions by country × referrer (last 30 days)"** — country, llm_referrer_label, sessions, engaged_sessions, key_events, avg_session_duration, bounce_rate. Lets operator slice "ChatGPT from US vs Perplexity from Germany".
+   - Enrich the existing landing-pages-by-referrer table with `bounce_rate` and `engagement_rate` columns.
+2. **New Non-LLM Traffic dashboard** (`dashboards/non_llm_traffic.yaml`):
+   - 7 KPI tiles: Sessions / Engaged sessions / Key events / Session key event rate / Avg session duration / Bounce rate / Engagement rate, all WHERE is_llm_referrer = false.
+   - Bar chart: "Top traffic sources (session_source)" — since `llm_referrer_label` is empty for non-LLM rows, source/medium is the meaningful dimension.
+   - Bar chart: "Non-LLM Sessions by country (top 25)".
+   - Table: "Non-LLM sessions by country × source" with quality metrics.
+   - Line chart: "Non-LLM daily sessions trend (last 90 days)".
+   - Table: "Top landing pages (non-LLM)" with quality metrics.
+3. **Manifest** (`plugin.yaml`):
+   - Bump `version: 0.1.4`.
+   - Add navigation entry "Non-LLM Traffic" (icon `TrendingUp`) between LLM Traffic and Demographics.
+   - Add `dashboards[]` entry `non_llm_traffic`.
+4. **`api/routes.py`** — bump health-check version string to `"0.1.4"`.
+5. **PLAN/CHANGELOG**: this entry + paired CHANGELOG `[0.1.4]`. Note in CHANGELOG that the Non-LLM dashboard is a stopgap until v0.2.0's filter toggle widget retires it.
+
+**Test plan.**
+- YAML parses for both `llm_traffic.yaml` and `non_llm_traffic.yaml`
+- `git ls-remote --tags origin` shows `v0.1.4`
+- Install v0.1.4 → `health-check` reports `"version":"0.1.4"`
+- Left nav: **Property | LLM Traffic | Non-LLM Traffic | Demographics | Settings**
+- LLM Traffic shows the two new KPI tiles + the country bar + the country × referrer table populated with real data
+- Non-LLM Traffic populates all 7 KPI tiles + the source/country panels
+- Spot-check arithmetic: `LLM Traffic.Sessions(30d) + Non-LLM Traffic.Sessions(30d) ≈ Demographics.Sessions(30d)` (small discrepancy possible because Demographics drops rows where country='')
+- Spot-check quality metrics: bounce rate values fall in 0–100% range; engagement rate complements bounce rate roughly
+
+**CHANGELOG stub.** See `CHANGELOG.md` `[0.1.4]`.
+
+---
+
 ### v0.2.0+ — Future polish (not yet ticketed)
 
 - Custom React widgets matching avizo-jira-style: TrendCards strip with sparklines + deltas (the dash1 cards have sparklines already), recharts trend chart with bars colored vs trailing average.
 - World-map widget for Sessions-by-country (currently a horizontal bar — dash4 shows a bubble map).
 - LLM-Referrer filter pills at the top of LLM Traffic tab (filter every panel by ChatGPT / Gemini / etc).
+- **All / LLM / Non-LLM filter toggle widget on Demographics** (retires v0.1.4's stand-alone Non-LLM Traffic dashboard once shipped). Single-tab dynamic filter pills, fetches via a new endpoint that takes a `filter=llm|non_llm|all` query param. Eliminates the dashboard-multiplication trade-off accepted in v0.1.4.
 - Multi-property sync — currently single-property. v0.2.0 could maintain `is_selected` per-account and sync all selected.
 - Real-time / live data via the GA Realtime API (different endpoint family).
 - Custom event reporting beyond `key_events` — needs an event-config UI on Settings.

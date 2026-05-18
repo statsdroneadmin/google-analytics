@@ -1,0 +1,262 @@
+name: non_llm_traffic
+label: Non-LLM Traffic
+description: GA4 traffic from non-LLM sources (direct, organic, social, paid, etc.) for comparison with LLM Traffic.
+db_engine: postgres
+hide_period: true
+
+# Stopgap until v0.2.0 ships the All/LLM/Non-LLM filter toggle widget
+# on Demographics (PLAN.md v0.2.0+). Mirror of LLM Traffic but with
+# is_llm_referrer = false. Since llm_referrer_label is empty for these
+# rows, dimensional breakdowns use session_source instead.
+
+panels:
+  - id: non_llm_sessions
+    type: stat
+    label: Non-LLM Sessions
+    query: |
+      SELECT COALESCE(SUM(sessions), 0)::int AS value
+      FROM ga_sessions_daily
+      WHERE is_llm_referrer = false
+        AND date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+  - id: non_llm_engaged_sessions
+    type: stat
+    label: Non-LLM Engaged sessions
+    query: |
+      SELECT COALESCE(SUM(engaged_sessions), 0)::int AS value
+      FROM ga_sessions_daily
+      WHERE is_llm_referrer = false
+        AND date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+  - id: non_llm_key_events
+    type: stat
+    label: Key events from non-LLM
+    query: |
+      SELECT COALESCE(SUM(key_events), 0)::int AS value
+      FROM ga_sessions_daily
+      WHERE is_llm_referrer = false
+        AND date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+  - id: non_llm_session_key_event_rate
+    type: stat
+    label: Session key event rate
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          COALESCE(SUM(key_events), 0)::numeric AS keys,
+          NULLIF(SUM(sessions), 0)::numeric AS sess
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = false
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN sess IS NULL THEN NULL
+                  ELSE ROUND((keys / sess) * 100, 2) END AS value
+      FROM d
+    fallback_empty: true
+
+  - id: non_llm_avg_session_duration
+    type: stat
+    label: Avg session duration (sec)
+    query: |
+      WITH d AS (
+        SELECT
+          SUM(average_session_duration * sessions) AS dur_total,
+          NULLIF(SUM(sessions), 0)::numeric AS sess
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = false
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN sess IS NULL THEN NULL
+                  ELSE ROUND(dur_total / sess, 1) END AS value
+      FROM d
+    fallback_empty: true
+
+  - id: non_llm_bounce_rate
+    type: stat
+    label: Non-LLM Bounce rate (%)
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          SUM(bounce_rate * sessions) AS bounce_total,
+          NULLIF(SUM(sessions), 0)::numeric AS sess
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = false
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN sess IS NULL THEN NULL
+                  ELSE ROUND(bounce_total / sess, 2) END AS value
+      FROM d
+    fallback_empty: true
+
+  - id: non_llm_engagement_rate
+    type: stat
+    label: Non-LLM Engagement rate (%)
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          COALESCE(SUM(engaged_sessions), 0)::numeric AS engaged,
+          NULLIF(SUM(sessions), 0)::numeric AS sess
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = false
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN sess IS NULL THEN NULL
+                  ELSE ROUND((engaged / sess) * 100, 2) END AS value
+      FROM d
+    fallback_empty: true
+
+
+widgets:
+  # Top non-LLM sources (session_source). For non-LLM, llm_referrer_label
+  # is empty so source is the meaningful dimension — direct, google,
+  # facebook, etc.
+  - type: bar_chart
+    position: { row: 1, col: 0, width: 2 }
+    config:
+      title: Top traffic sources (last 30 days)
+      custom_sql: |
+        SELECT
+          session_source AS source,
+          SUM(sessions)::int AS sessions
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = false
+          AND session_source != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY session_source
+        ORDER BY sessions DESC
+        LIMIT 25
+      x: source
+      y: [sessions]
+      labels: ["Sessions"]
+      fallback_empty: true
+
+  # Sessions by country (mirror of LLM panel — without the LLM filter).
+  - type: bar_chart
+    position: { row: 1, col: 2, width: 2 }
+    config:
+      title: Non-LLM Sessions by country (top 25, last 30 days)
+      custom_sql: |
+        SELECT
+          country,
+          SUM(sessions)::int AS sessions
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = false
+          AND country != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY country
+        ORDER BY sessions DESC
+        LIMIT 25
+      x: country
+      y: [sessions]
+      labels: ["Sessions"]
+      fallback_empty: true
+
+  # Country × source crosstab with quality metrics.
+  - type: table
+    position: { row: 2, col: 0, width: 4 }
+    config:
+      title: Non-LLM sessions by country × source (last 30 days)
+      custom_sql: |
+        SELECT
+          country,
+          session_source AS source,
+          SUM(sessions)::int                                   AS sessions,
+          SUM(engaged_sessions)::int                           AS engaged_sessions,
+          SUM(key_events)::int                                 AS key_events,
+          ROUND(
+            SUM(average_session_duration * sessions) / NULLIF(SUM(sessions), 0)::numeric,
+            1
+          )                                                    AS avg_session_duration,
+          ROUND(
+            SUM(bounce_rate * sessions) / NULLIF(SUM(sessions), 0)::numeric,
+            2
+          )                                                    AS bounce_rate,
+          ROUND(
+            (SUM(engaged_sessions)::numeric / NULLIF(SUM(sessions), 0)::numeric) * 100,
+            2
+          )                                                    AS engagement_rate
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = false
+          AND country != ''
+          AND session_source != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY country, session_source
+        ORDER BY sessions DESC
+        LIMIT 200
+      columns:
+        - { field: country,                  label: "Country" }
+        - { field: source,                   label: "Source" }
+        - { field: sessions,                 label: "Sessions" }
+        - { field: engaged_sessions,         label: "Engaged sessions" }
+        - { field: key_events,               label: "Key events" }
+        - { field: avg_session_duration,     label: "Avg session duration (sec)" }
+        - { field: bounce_rate,              label: "Bounce rate (%)" }
+        - { field: engagement_rate,          label: "Engagement rate (%)" }
+      fallback_empty: true
+
+  # Daily trend.
+  - type: line_chart
+    position: { row: 3, col: 0, width: 2 }
+    config:
+      title: Non-LLM daily sessions trend (last 90 days)
+      custom_sql: |
+        SELECT
+          to_char(date, 'YYYY-MM-DD') AS day,
+          SUM(sessions)::int          AS sessions
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = false
+          AND date >= CURRENT_DATE - INTERVAL '90 days'
+        GROUP BY date
+        ORDER BY date
+      x: day
+      y: [sessions]
+      labels: ["Sessions"]
+      fallback_empty: true
+
+  # Top non-LLM landing pages with quality metrics.
+  - type: table
+    position: { row: 3, col: 2, width: 2 }
+    config:
+      title: Top landing pages (non-LLM, last 30 days)
+      custom_sql: |
+        SELECT
+          landing_page,
+          session_source AS source,
+          SUM(sessions)::int                                   AS sessions,
+          SUM(engaged_sessions)::int                           AS engaged_sessions,
+          SUM(key_events)::int                                 AS key_events,
+          ROUND(
+            SUM(average_session_duration * sessions) / NULLIF(SUM(sessions), 0)::numeric,
+            1
+          )                                                    AS avg_session_duration,
+          ROUND(
+            SUM(bounce_rate * sessions) / NULLIF(SUM(sessions), 0)::numeric,
+            2
+          )                                                    AS bounce_rate,
+          ROUND(
+            (SUM(engaged_sessions)::numeric / NULLIF(SUM(sessions), 0)::numeric) * 100,
+            2
+          )                                                    AS engagement_rate
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = false
+          AND landing_page != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY landing_page, session_source
+        ORDER BY sessions DESC
+        LIMIT 100
+      columns:
+        - { field: landing_page,             label: "Landing page" }
+        - { field: source,                   label: "Source" }
+        - { field: sessions,                 label: "Sessions" }
+        - { field: engaged_sessions,         label: "Engaged sessions" }
+        - { field: key_events,               label: "Key events" }
+        - { field: avg_session_duration,     label: "Avg session duration (sec)" }
+        - { field: bounce_rate,              label: "Bounce rate (%)" }
+        - { field: engagement_rate,          label: "Engagement rate (%)" }
+      fallback_empty: true

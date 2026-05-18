@@ -105,7 +105,7 @@ def health_check(_: str = Depends(_require_analyst)) -> dict[str, Any]:
             sel = cur.fetchone()
         return {
             "plugin": PLUGIN_SLUG,
-            "version": "0.1.3",
+            "version": "0.1.4",
             "ok": True,
             "properties_count": props_n,
             "sessions_rows_count": rows_n,

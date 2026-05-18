@@ -10,6 +10,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.1.4] — LLM × GEO panels, quality KPIs, Non-LLM Traffic dashboard
+
+### Added
+
+- **LLM Traffic — new GEO panels**:
+  - "LLM Sessions by country (top 25, last 30 days)" — bar chart filtered to `is_llm_referrer = true`. Answers "where do my ChatGPT/Gemini/Perplexity visitors live?".
+  - "LLM sessions by country × referrer (last 30 days)" — table with country, referrer label, sessions, engaged sessions, key events, avg session duration, bounce rate. Lets you compare e.g. ChatGPT-from-US to Perplexity-from-Germany side by side.
+- **LLM Traffic — new quality KPI tiles**:
+  - **LLM Bounce Rate (%)** — sessions-weighted average of `bounce_rate` for LLM rows.
+  - **LLM Engagement Rate (%)** — `engaged_sessions / sessions × 100` for LLM rows.
+- **Existing LLM landing-pages table** now also shows `bounce_rate` and `engagement_rate` columns alongside the previous sessions / engaged / key-events / duration columns.
+- **New "Non-LLM Traffic" dashboard tab** (`/plugin/google-analytics/non_llm_traffic`):
+  - 7 KPI tiles mirroring LLM Traffic (Sessions, Engaged, Key events, Key-event rate, Avg session duration, Bounce rate, Engagement rate) — all `WHERE is_llm_referrer = false`.
+  - "Top traffic sources" bar chart by `session_source` (the meaningful dimension for non-LLM, since `llm_referrer_label` is empty).
+  - "Non-LLM Sessions by country" bar chart.
+  - "Non-LLM sessions by country × source" table with quality metrics.
+  - Daily-trend line chart over 90 days.
+  - "Top landing pages (non-LLM)" table with quality metrics.
+- **Navigation now**: Property | LLM Traffic | Non-LLM Traffic | Demographics | Settings.
+
+### Notes
+
+- The Non-LLM Traffic dashboard is a **stopgap** until v0.2.0 ships the proper "All / LLM / Non-LLM" filter toggle widget on Demographics — at which point the standalone tab is retired and the comparison happens within a single dashboard via filter pills. PLAN.md v0.2.0+ entry tracks this.
+- All v0.1.4 additions are declarative SQL against `ga_sessions_daily` and `ga_landing_pages_daily` — no schema change, no new sync, no new code path beyond a health-check version bump.
+- Spot-check arithmetic: `LLM Traffic.Sessions(30d) + Non-LLM Traffic.Sessions(30d)` should approximately equal Demographics' total. Small gaps are expected because Demographics panels drop rows where `country = ''`.
+
+---
+
 ## [0.1.3] — Property picker widget + OAuth start tightening
 
 ### Added

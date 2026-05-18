@@ -12,7 +12,7 @@
 
 name: google-analytics
 display_name: Google Analytics
-version: 0.1.3
+version: 0.1.4
 description: >
   Google Analytics 4 (GA4) traffic + LLM referrer analytics. Connects via
   OAuth, syncs daily session metrics with country / device / landing page /
@@ -156,6 +156,9 @@ navigation:
   - label: LLM Traffic
     href: /plugin/google-analytics/llm_traffic
     icon: Sparkles
+  - label: Non-LLM Traffic
+    href: /plugin/google-analytics/non_llm_traffic
+    icon: TrendingUp
   - label: Demographics
     href: /plugin/google-analytics/demographics
     icon: Globe
@@ -173,6 +176,9 @@ dashboards:
   - name: llm_traffic
     label: LLM Traffic
     file: dashboards/llm_traffic.yaml
+  - name: non_llm_traffic
+    label: Non-LLM Traffic
+    file: dashboards/non_llm_traffic.yaml
   - name: demographics
     label: Demographics
     file: dashboards/demographics.yaml

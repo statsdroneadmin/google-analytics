@@ -73,6 +73,45 @@ panels:
       FROM d
     fallback_empty: true
 
+  # Quality KPIs (v0.1.4) — both sessions-weighted so a high-volume row
+  # carries more weight than a small one. Bounce rate is already a
+  # percentage from GA4 (0–100); engagement rate is derived.
+  - id: llm_bounce_rate
+    type: stat
+    label: LLM Bounce rate (%)
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          SUM(bounce_rate * sessions) AS bounce_total,
+          NULLIF(SUM(sessions), 0)::numeric AS sess
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = true
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN sess IS NULL THEN NULL
+                  ELSE ROUND(bounce_total / sess, 2) END AS value
+      FROM d
+    fallback_empty: true
+
+  - id: llm_engagement_rate
+    type: stat
+    label: LLM Engagement rate (%)
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          COALESCE(SUM(engaged_sessions), 0)::numeric AS engaged,
+          NULLIF(SUM(sessions), 0)::numeric AS sess
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = true
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN sess IS NULL THEN NULL
+                  ELSE ROUND((engaged / sess) * 100, 2) END AS value
+      FROM d
+    fallback_empty: true
+
 
 widgets:
   # Traffic metrics by LLM referrer (dash2 left side — bar chart per referrer)
@@ -116,24 +155,103 @@ widgets:
       labels: ["Sessions"]
       fallback_empty: true
 
-  # Landing pages by LLM referrer (dash3 — full table)
+  # LLM Sessions by country (v0.1.4 — answers "where does my LLM
+  # traffic live?"). Top 25 countries, last 30 days.
+  - type: bar_chart
+    position: { row: 2, col: 0, width: 2 }
+    config:
+      title: LLM Sessions by country (top 25, last 30 days)
+      custom_sql: |
+        SELECT
+          country,
+          SUM(sessions)::int AS sessions
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = true
+          AND country != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY country
+        ORDER BY sessions DESC
+        LIMIT 25
+      x: country
+      y: [sessions]
+      labels: ["Sessions"]
+      fallback_empty: true
+
+  # LLM sessions by country × referrer (v0.1.4 — crosstab for
+  # "ChatGPT-from-US vs Perplexity-from-Germany" comparisons).
+  # bounce_rate comes from GA4 as a percent already; engagement_rate
+  # is derived. Note bounce_rate is sessions-weighted so a high-volume
+  # row gets correctly heavier weight in the per-row display too.
   - type: table
-    position: { row: 2, col: 0, width: 4 }
+    position: { row: 2, col: 2, width: 2 }
+    config:
+      title: LLM sessions by country × referrer (last 30 days)
+      custom_sql: |
+        SELECT
+          country,
+          llm_referrer_label AS llm_referrer,
+          SUM(sessions)::int                                   AS sessions,
+          SUM(engaged_sessions)::int                           AS engaged_sessions,
+          SUM(key_events)::int                                 AS key_events,
+          ROUND(
+            SUM(average_session_duration * sessions) / NULLIF(SUM(sessions), 0)::numeric,
+            1
+          )                                                    AS avg_session_duration,
+          ROUND(
+            SUM(bounce_rate * sessions) / NULLIF(SUM(sessions), 0)::numeric,
+            2
+          )                                                    AS bounce_rate,
+          ROUND(
+            (SUM(engaged_sessions)::numeric / NULLIF(SUM(sessions), 0)::numeric) * 100,
+            2
+          )                                                    AS engagement_rate
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = true
+          AND country != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY country, llm_referrer_label
+        ORDER BY sessions DESC
+        LIMIT 200
+      columns:
+        - { field: country,                  label: "Country" }
+        - { field: llm_referrer,             label: "LLM Referrer" }
+        - { field: sessions,                 label: "Sessions" }
+        - { field: engaged_sessions,         label: "Engaged sessions" }
+        - { field: key_events,               label: "Key events" }
+        - { field: avg_session_duration,     label: "Avg session duration (sec)" }
+        - { field: bounce_rate,              label: "Bounce rate (%)" }
+        - { field: engagement_rate,          label: "Engagement rate (%)" }
+      fallback_empty: true
+
+  # Landing pages by LLM referrer (dash3 — full table). v0.1.4 added
+  # bounce_rate + engagement_rate columns. NOTE: ga_landing_pages_daily
+  # is a rollup without bounce_rate, so we query the fact table directly
+  # to pick up the quality metrics.
+  - type: table
+    position: { row: 3, col: 0, width: 4 }
     config:
       title: Landing pages by LLM referrer (last 30 days)
       custom_sql: |
         SELECT
-          landing_page                     AS landing_page,
-          llm_referrer_label               AS llm_referrer,
-          SUM(sessions)::int               AS sessions,
-          SUM(engaged_sessions)::int       AS engaged_sessions,
-          SUM(key_events)::int             AS key_events,
+          landing_page,
+          llm_referrer_label AS llm_referrer,
+          SUM(sessions)::int                                   AS sessions,
+          SUM(engaged_sessions)::int                           AS engaged_sessions,
+          SUM(key_events)::int                                 AS key_events,
           ROUND(
             SUM(average_session_duration * sessions) / NULLIF(SUM(sessions), 0)::numeric,
             1
-          )                                AS avg_session_duration
-        FROM ga_landing_pages_daily
-        WHERE llm_referrer_label != ''
+          )                                                    AS avg_session_duration,
+          ROUND(
+            SUM(bounce_rate * sessions) / NULLIF(SUM(sessions), 0)::numeric,
+            2
+          )                                                    AS bounce_rate,
+          ROUND(
+            (SUM(engaged_sessions)::numeric / NULLIF(SUM(sessions), 0)::numeric) * 100,
+            2
+          )                                                    AS engagement_rate
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = true
           AND date >= CURRENT_DATE - INTERVAL '30 days'
         GROUP BY landing_page, llm_referrer_label
         ORDER BY sessions DESC
@@ -145,4 +263,6 @@ widgets:
         - { field: engaged_sessions,         label: "Engaged sessions" }
         - { field: key_events,               label: "Key events" }
         - { field: avg_session_duration,     label: "Avg session duration (sec)" }
+        - { field: bounce_rate,              label: "Bounce rate (%)" }
+        - { field: engagement_rate,          label: "Engagement rate (%)" }
       fallback_empty: true
