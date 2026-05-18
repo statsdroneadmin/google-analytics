@@ -2,6 +2,7 @@
 
 **Reporter**: john@statsdrone.com
 **Filed**: 2026-05-09
+**Status**: ✅ **Resolved 2026-05-18 — superseded by B312** (NousViz core v0.10.3). Core now owns the OAuth callback at `/api/oauth/callback/{plugin_slug}` and persists `OAuthCallbackResult.credentials` returned by the plugin's `callback_handler` into the encrypted `credentials` table. Plugins no longer need a direct `set_credential` for the OAuth use case. If a non-OAuth write path is needed later (e.g. plugin-initiated credential rotation outside the OAuth dance), file a fresh ticket.
 **Severity**: medium — tractable workaround, but every OAuth-using plugin makes the same wrong choice without it
 **Component**: NousViz core SDK (`nousviz_sdk.credentials`)
 

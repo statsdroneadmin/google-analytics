@@ -12,7 +12,7 @@
 
 name: google-analytics
 display_name: Google Analytics
-version: 0.1.1
+version: 0.1.2
 description: >
   Google Analytics 4 (GA4) traffic + LLM referrer analytics. Connects via
   OAuth, syncs daily session metrics with country / device / landing page /
@@ -46,7 +46,8 @@ long_description: |
   1. Install via "Install from Git" with the SSH URL above.
   2. **Google Cloud Console** — already done if you followed the integration
      spec. Confirm your OAuth client has the redirect URI registered:
-     `https://nousviz.online/api/plugins/google-analytics/auth/callback`
+     `https://nousviz.online/api/oauth/callback/google-analytics`
+     (NousViz core owns this URL — B312, core v0.10.3+.)
   3. **NousViz Settings tab** — paste your **OAuth Client ID** and
      **OAuth Client Secret** (from the JSON file Google gave you), Save.
   4. Click **Connect with Google** — opens Google's consent screen in a
@@ -114,11 +115,23 @@ connections:
         label: Redirect URI
         type: text
         required: true
-        default: https://nousviz.online/api/plugins/google-analytics/auth/callback
+        default: https://nousviz.online/api/oauth/callback/google-analytics
         description: >
           Must match exactly what's registered in Google Cloud Console
-          under Authorized redirect URIs. Default is correct for
-          nousviz.online; change only if installing on a different host.
+          under Authorized redirect URIs. Default points at NousViz core's
+          public OAuth callback (B312, core v0.10.3+). Change only if
+          installing on a different host.
+
+
+# OAuth callback ──────────────────────────────────────────────────────────────
+# Core owns the redirect URL (B312, core v0.10.3+) at
+# /api/oauth/callback/google-analytics. After core validates the state token
+# minted via nousviz_sdk.start_oauth_flow(...), it imports the handler below
+# and calls it with (code, user_id). Returned credentials land in core's
+# encrypted credentials table; sync reads them with nousviz_sdk.get_credential.
+
+oauth:
+  callback_handler: "api.oauth:handle_callback"
 
 
 # Databases ───────────────────────────────────────────────────────────────────
@@ -128,7 +141,7 @@ databases:
     table_prefix: ga_
     tables:
       - ga_properties
-      - ga_oauth_state
+      - ga_oauth_state          # deprecated since v0.1.2 — core owns state storage (B312); table kept to avoid migration churn, drop in a follow-up release
       - ga_sessions_daily
       - ga_landing_pages_daily
       - ga_sync_state

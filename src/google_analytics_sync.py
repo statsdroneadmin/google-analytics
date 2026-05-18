@@ -2,9 +2,11 @@
 src/google_analytics_sync.py — Sync script for google-analytics.
 
 Pipeline (one run):
-  1. Read OAuth client_id + client_secret from connection settings;
-     read access_token + refresh_token from encrypted credentials.
-  2. If access_token is expired, refresh it.
+  1. Read OAuth client_id (connection setting), client_secret + refresh_token
+     (encrypted credentials, stored by core via api/oauth.py:handle_callback
+     during the OAuth dance — see B312).
+  2. Mint a fresh access_token from the refresh_token (Google access tokens
+     last 1 h, syncs run 12 h apart — never worth caching).
   3. Look up the selected GA4 property from ga_properties.
   4. Determine the sync window:
        - First run → 90 days back
@@ -35,15 +37,6 @@ from nousviz_sdk import (
 )
 from nousviz_sdk.settings import get_connection_field
 
-# OAuth tokens are stored in ga_sync_state via _read_oauth_tokens /
-# _write_oauth_tokens below. The SDK has no `set_credential` write
-# helper as of NousViz core v0.9.11.26.2 (only `get_credential` reads
-# encrypted values) — see tickets/B-NNN-sdk-set-credential.md for the
-# proposed addition. Until that ships, plugin-owned table storage is
-# the documented escape hatch. Tokens are scoped to this plugin's
-# Postgres role grants; a cross-plugin read is not possible without
-# admin DB access.
-
 # Slug-prefixed sibling import (G-1 isolation).
 from google_analytics_client import (
     AdminClient,
@@ -57,7 +50,6 @@ from google_analytics_client import (
 PLUGIN_SLUG = "google-analytics"
 INITIAL_BACKFILL_DAYS = 90
 INCREMENTAL_OVERLAP_DAYS = 7
-ACCESS_TOKEN_REFRESH_BUFFER_S = 60  # refresh if it expires within 1 min
 
 # GA4 dimension + metric tuples sent in runReport. These together form
 # the cube ga_sessions_daily caches.
@@ -94,35 +86,24 @@ class GoogleAnalyticsSync(BaseSyncScript):
                 "on the Settings tab, then click 'Connect with Google'."
             )
 
-        # 2. Tokens (set by the OAuth callback handler in api/routes.py)
-        tokens = _read_oauth_tokens()
-        access_token  = tokens.get("access_token") or ""
-        refresh_token = tokens.get("refresh_token") or ""
-        token_expiry  = float(tokens.get("expiry") or 0)
-
+        # 2. Refresh token (stored encrypted by core via api/oauth.py:handle_callback
+        # during the OAuth dance — see B312). Always mint a fresh access_token;
+        # caching it would buy nothing since syncs run 12 h apart and access
+        # tokens expire after 1 h.
+        refresh_token = get_credential(PLUGIN_SLUG, "google_refresh_token")
         if not refresh_token:
             raise RuntimeError(
                 "Not connected to Google. Click 'Connect with Google' on the "
                 "Settings tab to authorize the plugin."
             )
 
-        # Refresh access_token if needed
-        if not access_token or time.time() + ACCESS_TOKEN_REFRESH_BUFFER_S >= token_expiry:
-            log_event("info", "Refreshing GA access token")
-            new_tokens = refresh_access_token(
-                refresh_token=refresh_token,
-                client_id=client_id,
-                client_secret=client_secret,
-            )
-            access_token = new_tokens["access_token"]
-            new_expiry = time.time() + int(new_tokens.get("expires_in", 3600))
-            _write_oauth_tokens({
-                "access_token":  access_token,
-                "refresh_token": refresh_token,           # unchanged
-                "expiry":        new_expiry,
-                "scope":         new_tokens.get("scope", ""),
-                "token_type":    new_tokens.get("token_type", "Bearer"),
-            })
+        log_event("info", "Minting GA access token from refresh token")
+        new_tokens = refresh_access_token(
+            refresh_token=refresh_token,
+            client_id=client_id,
+            client_secret=client_secret,
+        )
+        access_token = new_tokens["access_token"]
 
         # 3. Selected property
         property_id = self._read_selected_property()
@@ -329,39 +310,6 @@ class GoogleAnalyticsSync(BaseSyncScript):
             yield rows[i:i + size]
 
 
-# ── Token storage in ga_sync_state (workaround for missing set_credential) ─
-
-
-def _read_oauth_tokens() -> dict[str, Any]:
-    """Read the {access_token, refresh_token, expiry, scope} blob the
-    OAuth callback wrote to ga_sync_state on successful authorization."""
-    with get_pg_conn() as conn:
-        cur = conn.cursor()
-        cur.execute("SELECT value FROM ga_sync_state WHERE key = 'oauth_tokens'")
-        row = cur.fetchone()
-    if not row:
-        return {}
-    return row[0] or {}
-
-
-def _write_oauth_tokens(tokens: dict[str, Any]) -> None:
-    """Persist OAuth tokens. Called by the callback handler after
-    code-exchange and by sync after refresh. Atomic upsert."""
-    with get_pg_conn() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            """
-            INSERT INTO ga_sync_state (key, value, updated_at)
-            VALUES ('oauth_tokens', %s::jsonb, now())
-            ON CONFLICT (key) DO UPDATE SET
-                value = EXCLUDED.value,
-                updated_at = now()
-            """,
-            (json.dumps(tokens),),
-        )
-        conn.commit()
-
-
 # ── Helpers ────────────────────────────────────────────────────────────────
 
 
@@ -377,12 +325,6 @@ def _safe_float(value: Any) -> float:
         return float(value)
     except (TypeError, ValueError):
         return 0.0
-
-
-# Top-level `time` import is here (not at the module top) to mirror the
-# other plugins' lazy-import pattern for non-SDK deps. `time` is stdlib
-# so it's fine either way; keeping it conventional.
-import time  # noqa: E402
 
 
 if __name__ == "__main__":

@@ -10,6 +10,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.1.2] — Adopt core-owned OAuth callback (B312)
+
+### Required operator action
+
+- **Update your Google Cloud OAuth client's Authorized redirect URI** to:
+  `https://nousviz.online/api/oauth/callback/google-analytics`
+  Remove the old `https://nousviz.online/api/plugins/google-analytics/auth/callback` entry — it's no longer used.
+- After updating the URI and installing v0.1.2, click **Connect with Google** fresh. The OAuth attempt left in flight from v0.1.1 is dead (Google considers the auth code consumed/expired).
+
+### Changed
+
+- **OAuth callback now lives in NousViz core**, not the plugin. Core's `GET /api/oauth/callback/{plugin_slug}` (shipped in core v0.10.3, B312) is on the middleware allowlist + RBAC public list, so Google's redirect lands without a NousViz session token. Core validates state (single-use, slug-bound, 10-min TTL, hashed), invokes the plugin's declared `callback_handler`, stores returned credentials in the encrypted `credentials` table, then 302s back to the `return_to` minted at flow start.
+- **`plugin.yaml` declares the handler**:
+  ```yaml
+  oauth:
+    callback_handler: "api.oauth:handle_callback"
+  ```
+- **`POST /auth/start` now mints state via `nousviz_sdk.start_oauth_flow(...)`** instead of inserting into the plugin's `ga_oauth_state` table. Returned state token is round-tripped through Google's `&state=` parameter as before; core validates it on the callback.
+- **OAuth tokens are now stored in the encrypted credentials table** (returned from `handle_callback` as `OAuthCallbackResult.credentials`), read by the sync script with `nousviz_sdk.get_credential(...)`. Replaces the `ga_sync_state` `oauth_tokens` JSON blob from v0.1.0/v0.1.1.
+- **Sync script always refreshes the access token at run start.** Only the refresh token persists in encrypted storage (refresh tokens are long-lived, sync runs are 12 h apart, access tokens last 1 h — caching them adds no value).
+
+### Removed
+
+- **`GET /auth/callback`** — replaced by core's `/api/oauth/callback/google-analytics`. Operators using the old redirect URI will see Google reject the consent flow until they update the URI in Google Cloud Console.
+- **`GET /auth/finish`** — the v0.1.1 paste-URL workaround. Made redundant by B312.
+- **`_complete_oauth(...)` helper in `api/routes.py`** — logic moved to `api/oauth.py:handle_callback`.
+- **`_read_oauth_tokens()` / `_write_oauth_tokens()` in `src/google_analytics_sync.py`** and all `ga_sync_state` `oauth_tokens` key references.
+
+### Failure UX
+
+Callback failures redirect to `/plugin/google-analytics/settings?oauth_error=<code>` where `<code>` is one of: `invalid_request | invalid_state | provider_error | no_handler | handler_failed`. Handler exceptions are not echoed to the URL — only logged server-side. The Settings page reads `?oauth_error` and renders an inline banner.
+
+### Notes
+
+- The `ga_oauth_state` table is now unused but left in place to avoid migration churn. Dropping it is queued for a follow-up release.
+- The B-NNN `set_credential` SDK ticket is closed as superseded by B312: writes happen through core's callback path now, not via a direct `set_credential` call.
+
+---
+
 ## [0.1.1] — `/auth/finish` workaround for middleware-blocked OAuth callback
 
 ### Added

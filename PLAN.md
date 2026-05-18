@@ -58,6 +58,53 @@ Dashboard mockups in `~/devhub/sdk-plugins/google-analytics-dashboard/dash1-5.jp
 
 ---
 
+### v0.1.2 — Adopt core-owned OAuth callback (B312)
+
+**Ticket.** NousViz core v0.10.3 shipped B312: a public, core-owned OAuth callback at `GET /api/oauth/callback/{plugin_slug}`. The route is on core's middleware allowlist + RBAC public list, so Google's redirect lands without a session token. Core validates state (single-use, slug-bound, 10-min TTL, hashed in DB), imports the plugin's declared `callback_handler`, calls it, stores returned credentials in core's encrypted `credentials` table, then 302s to the `return_to` minted at flow start. Failure UX is a 302 to `return_to` with `?oauth_error=<code>` (`invalid_request | invalid_state | provider_error | no_handler | handler_failed`).
+
+This replaces v0.1.1's `/auth/finish` paste-URL workaround AND the original `/auth/callback` route. Both made obsolete by B312. Per Joe's note, the live auth code from the in-flight v0.1.1 attempt is already dead (Google considers it consumed) — operator re-clicks "Connect with Google" after v0.1.2 installs.
+
+Also note: Joe flagged that the curl example drafted earlier used `-b "session=..."` cookie auth; that path was removed from core for CSRF reasons — session auth is `X-Session-Token` header only. The cookie example is moot here because the route it targeted is being deleted in this release.
+
+**Plan.**
+1. **Manifest** (`plugin.yaml`):
+   - Bump `version:` 0.1.1 → 0.1.2.
+   - Add top-level block (sibling of `connections:` / `hooks:`):
+     ```yaml
+     oauth:
+       callback_handler: "api.oauth:handle_callback"
+     ```
+   - Change the `connections.fields[].redirect_uri` default to `https://nousviz.online/api/oauth/callback/google-analytics`.
+   - Update `long_description` setup-step text to the new URI.
+2. **New handler** (`api/oauth.py` — matches `api.oauth:handle_callback`): exports `handle_callback(code: str, user_id: str) -> OAuthCallbackResult`. Reads `client_id` + `client_secret` + `redirect_uri` from settings, calls the existing `exchange_code_for_tokens(...)`, fetches `accountSummaries` to populate `ga_properties` (so the Settings dropdown still works), returns `OAuthCallbackResult(credentials={"google_refresh_token": ..., "google_access_token": ..., "google_scope": ...}, credential_type="oauth2")`. Imports from `nousviz_sdk.oauth` for `OAuthCallbackResult`.
+3. **Routes** (`api/routes.py`):
+   - Rewrite `/auth/start` to mint state via `start_oauth_flow(plugin_slug="google-analytics", user_id=..., return_to="/plugin/google-analytics/settings")` and build the Google consent URL with `redirect_uri=https://nousviz.online/api/oauth/callback/google-analytics`. Drop the local `ga_oauth_state` insert and the stale-state sweep.
+   - Delete `/auth/callback`, `/auth/finish`, and the `_complete_oauth` shared helper.
+   - Keep `/health-check`, `/properties`, `/properties/{id}/select`, `/sync-now`; bump version string to `"0.1.2"`.
+4. **Sync** (`src/google_analytics_sync.py`):
+   - Read `refresh_token` via `get_credential(PLUGIN_SLUG, "google_refresh_token")` instead of `_read_oauth_tokens()`.
+   - Always call `refresh_access_token(...)` at run start; don't cache the access_token (refresh tokens are long-lived; sync runs are 12 h apart anyway).
+   - Delete `_read_oauth_tokens()`, `_write_oauth_tokens()`, the `ga_sync_state` `oauth_tokens` key references, and the `time`-based expiry plumbing.
+5. **Leave `ga_oauth_state` table in place** — now unused (core owns state storage), but dropping it adds migration churn for zero functional gain. Mark deprecated in the schema comment; remove in a follow-up release.
+6. **Resolve B-NNN credential helper ticket** — close `tickets/B-NNN-sdk-set-credential-helper.md` as superseded by B312 (writes happen through core's callback path now, not a direct `set_credential`).
+
+**Test plan.**
+- [ ] `scripts/preflight.sh` passes (or note absence if scaffold doesn't ship one)
+- [ ] `scripts/smoke-test.sh` passes
+- [ ] `git ls-remote --tags origin` shows `v0.1.2` after release
+- [ ] Operator updates the Google Cloud OAuth client's Authorized redirect URIs to `https://nousviz.online/api/oauth/callback/google-analytics` (and removes the old `/api/plugins/google-analytics/auth/callback` entry)
+- [ ] Install v0.1.2 on nousviz.online — `GET /api/plugins/google-analytics` shows `load_status.routes_registered: true` and no exception
+- [ ] `GET /api/plugins/google-analytics/health-check` returns `"version":"0.1.2"`
+- [ ] Click **Connect with Google** → Google consent screen → browser lands on `/plugin/google-analytics/settings` with no `?oauth_error` query param
+- [ ] Properties dropdown populates (handler fetched account summaries during callback)
+- [ ] `Run sync` succeeds (refresh token is read from encrypted credentials; access token is freshly minted)
+- [ ] Tamper-test: visit `https://nousviz.online/api/oauth/callback/google-analytics?state=garbage&code=garbage` → 302 to settings with `?oauth_error=invalid_state`
+- [ ] Settings page reads `?oauth_error=<code>` and renders an inline banner (handler exceptions are server-side only — don't depend on URL-carried provider error text)
+
+**CHANGELOG stub.** See `CHANGELOG.md` `[0.1.2]`.
+
+---
+
 ### v0.2.0+ — Future polish (not yet ticketed)
 
 - Custom React widgets matching avizo-jira-style: TrendCards strip with sparklines + deltas (the dash1 cards have sparklines already), recharts trend chart with bars colored vs trailing average.
@@ -66,7 +113,8 @@ Dashboard mockups in `~/devhub/sdk-plugins/google-analytics-dashboard/dash1-5.jp
 - Multi-property sync — currently single-property. v0.2.0 could maintain `is_selected` per-account and sync all selected.
 - Real-time / live data via the GA Realtime API (different endpoint family).
 - Custom event reporting beyond `key_events` — needs an event-config UI on Settings.
-- Once SDK ships `set_credential` (B-NNN), migrate OAuth tokens off `ga_sync_state` into the encrypted credential broker.
+- ~~Once SDK ships `set_credential` (B-NNN), migrate OAuth tokens off `ga_sync_state` into the encrypted credential broker.~~ Done in v0.1.2 via B312 (core-owned OAuth callback path).
+- Drop the now-unused `ga_oauth_state` table in a dedicated migration (left in place by v0.1.2 to avoid migration churn).
 
 ---
 
