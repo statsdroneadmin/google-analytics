@@ -10,6 +10,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.1.5] — Landing-page quality quadrant widget
+
+### Added
+
+- **Quality-vs-engagement quadrant bubble chart** on the LLM Traffic dashboard, positioned above the existing "Landing pages by LLM referrer" table. Each bubble is one (landing page × LLM referrer) row:
+  - **X-axis**: bounce rate (lower-left = better)
+  - **Y-axis**: avg session duration (higher = more engaged)
+  - **Bubble size**: sessions (volume)
+  - **Color**: LLM referrer — brand-ish palette (ChatGPT, Gemini, Perplexity, Claude, etc.)
+  - **Hover**: tooltip with full row metrics
+- **New route** `GET /api/plugins/google-analytics/llm-landing-pages-quality` — analyst-gated — backs the widget with the same data the table shows (top 100 LLM rows, last 30 days).
+- **`recharts ^2.13.0`** added to widget dependencies (matches avizo-jira).
+
+### Notes
+
+- The quadrant complements the existing dense table — it doesn't replace it. The table stays for sortable/filterable lookups; the quadrant gives at-a-glance "which landing pages are pulling high-quality LLM traffic" intuition.
+- All bundled JS deps (recharts included) ship as a single `widget/dist/LLMLandingPagesQuadrant.js` file. React stays externalized to host runtime per CLAUDE.md hygiene.
+
+---
+
 ## [0.1.4] — LLM × GEO panels, quality KPIs, Non-LLM Traffic dashboard
 
 ### Added

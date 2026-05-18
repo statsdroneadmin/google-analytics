@@ -1,12 +1,15 @@
 {
   "name": "google-analytics-widgets",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.5",
   "type": "module",
   "description": "Plugin-shipped React widgets for google-analytics.",
   "scripts": {
     "build": "./build.sh",
     "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "recharts": "^2.13.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.0",

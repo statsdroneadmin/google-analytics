@@ -193,6 +193,40 @@ The "All / LLM / Non-LLM" toggle the operator asked for would ideally be a filte
 
 ---
 
+### v0.1.5 — Landing-page quality quadrant widget
+
+**Ticket.** The "Landing pages by LLM referrer" table is dense — eight columns of numbers means the operator has to scan-and-compare to find which landing pages are pulling high-quality LLM traffic. Operator asked for "data viz to make this lively". Add a quadrant bubble chart above the existing table so signal jumps out at a glance.
+
+**Plan.**
+1. **New route** `GET /api/plugins/google-analytics/llm-landing-pages-quality` — analyst-auth — returns the same rows the existing table query produces (`landing_page`, `llm_referrer_label`, `sessions`, `engaged_sessions`, `key_events`, `avg_session_duration`, `bounce_rate`, `engagement_rate`), top 100 by sessions, last 30 days, `is_llm_referrer = true`. JSON shape: `{rows: [...], as_of: "..."}`.
+2. **New widget** `widget/LLMLandingPagesQuadrant.tsx`:
+   - recharts ScatterChart, ResponsiveContainer.
+   - X-axis = bounce_rate (0–100), Y-axis = avg_session_duration (sec). Both axes have clear labels.
+   - Z-axis = sessions (bubble area scale).
+   - Color by LLM referrer (one `<Scatter>` per referrer for native legend support). Use brand-ish palette: ChatGPT green, Gemini blue, Perplexity teal, Claude orange, etc., with a fallback color cycle for unknowns.
+   - Custom Tooltip shows landing page + all metrics.
+   - Empty state: "No LLM traffic yet — run a sync."
+   - Loading + error states.
+   - No quadrant tinting (would clutter); rely on axis labels.
+3. **Add recharts ^2.13.0 to `widget/package.json` dependencies** (avizo-jira parity).
+4. **Wire into `dashboards/llm_traffic.yaml`** — new panel `type: custom, component: LLMLandingPagesQuadrant`, positioned in `row: 3, col: 0..4` (full width), **above** the existing landing-pages table (which moves to row 4).
+5. **Manifest** — bump `version: 0.1.5`, add `frontend.components[]` entry for `LLMLandingPagesQuadrant` → `widget/dist/LLMLandingPagesQuadrant.js`.
+6. **Health-check version** → `"0.1.5"`.
+
+**Test plan.**
+- `npm run typecheck` clean
+- `./build.sh` produces `widget/dist/LLMLandingPagesQuadrant.js`
+- Bundle hygiene greps pass on both bundles (existing + new)
+- Install v0.1.5 — `health-check` returns `"0.1.5"`, `routes_registered: true`
+- LLM Traffic dashboard renders the bubble chart above the table
+- Hovering a bubble shows landing page + full metrics
+- Multiple referrers show as distinct colors in the legend
+- Empty-data state renders cleanly if no LLM traffic
+
+**CHANGELOG stub.** See `CHANGELOG.md` `[0.1.5]`.
+
+---
+
 ### v0.2.0+ — Future polish (not yet ticketed)
 
 - Custom React widgets matching avizo-jira-style: TrendCards strip with sparklines + deltas (the dash1 cards have sparklines already), recharts trend chart with bars colored vs trailing average.

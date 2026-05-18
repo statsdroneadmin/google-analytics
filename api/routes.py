@@ -105,7 +105,7 @@ def health_check(_: str = Depends(_require_analyst)) -> dict[str, Any]:
             sel = cur.fetchone()
         return {
             "plugin": PLUGIN_SLUG,
-            "version": "0.1.4",
+            "version": "0.1.5",
             "ok": True,
             "properties_count": props_n,
             "sessions_rows_count": rows_n,
@@ -293,6 +293,51 @@ def _upsert_account_summaries(summaries: list[dict[str, Any]]) -> int:
                 count += 1
         conn.commit()
     return count
+
+
+# ── LLM Landing Pages quality (backs the LLMLandingPagesQuadrant widget) ───
+
+
+@router.get(f"{BASE}/llm-landing-pages-quality")
+def llm_landing_pages_quality(_: str = Depends(_require_analyst)) -> dict[str, Any]:
+    """Top 100 LLM (landing_page × referrer) rows over the last 30 days
+    with quality metrics. Drives the quadrant bubble chart on LLM Traffic.
+
+    Returns the same shape as the dashboard's `Landing pages by LLM
+    referrer` table — kept consistent on purpose so the operator can
+    cross-check the chart against the table without surprises.
+    """
+    sql = """
+        SELECT
+          landing_page,
+          llm_referrer_label                                       AS llm_referrer,
+          SUM(sessions)::int                                       AS sessions,
+          SUM(engaged_sessions)::int                               AS engaged_sessions,
+          SUM(key_events)::int                                     AS key_events,
+          ROUND(
+            SUM(average_session_duration * sessions) / NULLIF(SUM(sessions), 0)::numeric,
+            1
+          )::float                                                 AS avg_session_duration,
+          ROUND(
+            SUM(bounce_rate * sessions) / NULLIF(SUM(sessions), 0)::numeric,
+            2
+          )::float                                                 AS bounce_rate,
+          ROUND(
+            (SUM(engaged_sessions)::numeric / NULLIF(SUM(sessions), 0)::numeric) * 100,
+            2
+          )::float                                                 AS engagement_rate
+        FROM ga_sessions_daily
+        WHERE is_llm_referrer = true
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY landing_page, llm_referrer_label
+        ORDER BY sessions DESC
+        LIMIT 100
+    """
+    with get_pg_conn() as conn:
+        cur = DictCursor(conn.cursor())
+        cur.execute(sql)
+        rows = [dict(r) for r in cur.fetchall()]
+    return {"rows": rows, "as_of": _now_iso()}
 
 
 # ── Run sync ────────────────────────────────────────────────────────────────

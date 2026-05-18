@@ -12,7 +12,7 @@
 
 name: google-analytics
 display_name: Google Analytics
-version: 0.1.4
+version: 0.1.5
 description: >
   Google Analytics 4 (GA4) traffic + LLM referrer analytics. Connects via
   OAuth, syncs daily session metrics with country / device / landing page /
@@ -193,6 +193,8 @@ frontend:
   components:
     - name: GoogleAnalyticsPropertyPicker
       path: widget/dist/GoogleAnalyticsPropertyPicker.js
+    - name: LLMLandingPagesQuadrant
+      path: widget/dist/LLMLandingPagesQuadrant.js
 
 
 # Sync ────────────────────────────────────────────────────────────────────────

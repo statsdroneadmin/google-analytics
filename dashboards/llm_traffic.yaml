@@ -223,12 +223,19 @@ widgets:
         - { field: engagement_rate,          label: "Engagement rate (%)" }
       fallback_empty: true
 
+  # Quality-vs-engagement quadrant bubble chart (v0.1.5 — sits above the
+  # existing dense table to give at-a-glance signal). Backed by
+  # GET /api/plugins/google-analytics/llm-landing-pages-quality.
+  - type: custom
+    position: { row: 3, col: 0, width: 4 }
+    component: LLMLandingPagesQuadrant
+
   # Landing pages by LLM referrer (dash3 — full table). v0.1.4 added
   # bounce_rate + engagement_rate columns. NOTE: ga_landing_pages_daily
   # is a rollup without bounce_rate, so we query the fact table directly
   # to pick up the quality metrics.
   - type: table
-    position: { row: 3, col: 0, width: 4 }
+    position: { row: 4, col: 0, width: 4 }
     config:
       title: Landing pages by LLM referrer (last 30 days)
       custom_sql: |
