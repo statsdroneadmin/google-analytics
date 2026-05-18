@@ -37,6 +37,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from nousviz_sdk import (
     get_pg_conn,
     DictCursor,
+    get_credential,
     log_event,
     start_oauth_flow,
 )
@@ -104,7 +105,7 @@ def health_check(_: str = Depends(_require_analyst)) -> dict[str, Any]:
             sel = cur.fetchone()
         return {
             "plugin": PLUGIN_SLUG,
-            "version": "0.1.2",
+            "version": "0.1.3",
             "ok": True,
             "properties_count": props_n,
             "sessions_rows_count": rows_n,
@@ -134,13 +135,20 @@ def auth_start(request: Request, identity: str = Depends(_require_analyst)) -> d
             "toast": "OAuth Client ID + Redirect URI must be saved before clicking Connect.",
         }
 
-    # Prefer the core-set real_user_id (per B312 docs); fall back to the
-    # auth identity for older middleware that doesn't expose it.
-    user_id = getattr(request.state, "real_user_id", None) or identity
+    # start_oauth_flow stores user_id as a FK to users.id (UUID). Passing
+    # the auth-identity string (email/username) silently produces a state
+    # row that core's callback can't reconcile → invalid_state with no
+    # log trail. Fail fast here instead.
+    real_user_id = getattr(request.state, "real_user_id", None)
+    if not real_user_id:
+        raise HTTPException(
+            status_code=401,
+            detail="real_user_id missing — request must carry X-Session-Token",
+        )
 
     state = start_oauth_flow(
         plugin_slug=PLUGIN_SLUG,
-        user_id=user_id,
+        user_id=real_user_id,
         return_to=f"/plugin/{PLUGIN_SLUG}/settings",
     )
 
@@ -193,6 +201,98 @@ def select_property(property_id: str, _: str = Depends(_require_analyst)) -> dic
         "toast": f"Selected '{row[0]}'. Click Run sync to pull data.",
         "selected_property_id": property_id,
     }
+
+
+@router.post(f"{BASE}/properties/refresh")
+def refresh_properties(_: str = Depends(_require_analyst)) -> dict[str, Any]:
+    """Re-fetch GA4 accountSummaries from Google using the stored refresh
+    token and upsert ga_properties. Useful when the initial OAuth
+    callback's summaries fetch failed silently, or when the operator
+    added a new GA4 property in Google and wants it to show up here.
+
+    Reads `google_refresh_token` from encrypted credentials (stored
+    during the OAuth dance via api/oauth.py:handle_callback).
+    """
+    from google_analytics_client import (
+        AdminClient,
+        GoogleAnalyticsError,
+        refresh_access_token,
+    )
+
+    client_id     = get_connection_field(PLUGIN_SLUG, "client_id")
+    client_secret = get_credential(PLUGIN_SLUG, "client_secret")
+    refresh_token = get_credential(PLUGIN_SLUG, "google_refresh_token")
+    if not client_id or not client_secret:
+        raise HTTPException(
+            status_code=400,
+            detail="OAuth Client ID + Secret must be saved on the Settings tab.",
+        )
+    if not refresh_token:
+        raise HTTPException(
+            status_code=400,
+            detail="Not connected to Google. Click 'Connect with Google' on the Settings tab first.",
+        )
+
+    try:
+        new_tokens = refresh_access_token(
+            refresh_token=refresh_token,
+            client_id=client_id,
+            client_secret=client_secret,
+        )
+        access_token = new_tokens["access_token"]
+        admin = AdminClient(access_token=access_token)
+        summaries = admin.list_account_summaries()
+    except GoogleAnalyticsError as e:
+        log_event("error", "Properties refresh failed", detail={"error": str(e), "status": e.status_code})
+        raise HTTPException(status_code=502, detail=f"Google API error: {e}")
+
+    count = _upsert_account_summaries(summaries)
+    log_event("info", "Properties refreshed from Google", detail={"count": count})
+    return {
+        "ok": True,
+        "level": "info",
+        "count": count,
+        "toast": f"Refreshed — {count} GA4 propert{'y' if count == 1 else 'ies'} available.",
+    }
+
+
+def _upsert_account_summaries(summaries: list[dict[str, Any]]) -> int:
+    """Walk a /accountSummaries response, upsert ga_properties rows, return count."""
+    count = 0
+    with get_pg_conn() as conn:
+        cur = conn.cursor()
+        for acc in summaries:
+            account_id   = acc.get("name", "").replace("accountSummaries/", "")
+            account_name = acc.get("displayName", "")
+            for prop in acc.get("propertySummaries") or []:
+                prop_full = prop.get("property", "")
+                prop_id   = prop_full.replace("properties/", "")
+                if not prop_id:
+                    continue
+                cur.execute(
+                    """
+                    INSERT INTO ga_properties
+                        (property_id, account_id, account_name, property_name,
+                         raw_data, last_synced_at)
+                    VALUES (%s, %s, %s, %s, %s::jsonb, now())
+                    ON CONFLICT (property_id) DO UPDATE SET
+                        account_id     = EXCLUDED.account_id,
+                        account_name   = EXCLUDED.account_name,
+                        property_name  = EXCLUDED.property_name,
+                        raw_data       = EXCLUDED.raw_data,
+                        last_synced_at = now()
+                    """,
+                    (
+                        prop_id,
+                        account_id,
+                        account_name,
+                        prop.get("displayName", ""),
+                        json.dumps(prop),
+                    ),
+                )
+                count += 1
+        conn.commit()
+    return count
 
 
 # ── Run sync ────────────────────────────────────────────────────────────────

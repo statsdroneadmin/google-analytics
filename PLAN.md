@@ -105,6 +105,54 @@ Also note: Joe flagged that the curl example drafted earlier used `-b "session=.
 
 ---
 
+### v0.1.3 — Property picker widget + auth tightening
+
+**Ticket.** v0.1.0's test plan called for a property-selector dropdown on the Settings tab ("After OAuth: dropdown of GA4 properties appears (driven by `/properties`); operator selects one") but the manifest only declared form fields + `settings_tab_footer` action buttons — no widget UI was ever built. After successful OAuth the operator has no path to mark a property `is_selected = true`, so sync raises "No GA4 property selected." Confirmed via stuck install on nousviz.online after v0.1.2 OAuth completed cleanly.
+
+Auto-generated Settings page has no widget injection slot (only `settings_tab_footer` + `plugin_page_header` per `plugin-skeleton`), so the picker lives on a new dashboard reached from nav.
+
+Also bundling Joe's `real_user_id` tightening (per [[oauth-user-id-shape]] memory): the latent `or identity` fallback in `/auth/start` was the root cause of the `invalid_state` round during the v0.1.2 rollout. One small Python change kills the silent-failure mode.
+
+**Plan.**
+1. **Widget pipeline** — new `widget/` directory modeled exactly on `~/devhub/sdk-plugins/plugin-avizo-jira/widget/`:
+   - `widget/package.json` — react 18 @types, esbuild ^0.21, typescript ^5.4. No lucide/recharts (just a `<select>`).
+   - `widget/tsconfig.json` — copy avizo-jira's strict config.
+   - `widget/nousviz_widget_types.d.ts` — copy verbatim (declares `CustomWidgetProps` + `window.NousViz.widgets`).
+   - `widget/build.sh` — copy verbatim (esbuild with `--alias` + `--external` for react and react/jsx-runtime).
+   - `widget/GoogleAnalyticsPropertyPicker.tsx` — single component: fetches `GET /api/plugins/google-analytics/properties` on mount, renders `<select>` grouped by account, fires `POST /api/plugins/google-analytics/properties/{id}/select` on change, shows toast feedback + current selection. Includes a "Refresh from Google" button that calls `POST /api/plugins/google-analytics/properties/refresh`.
+2. **New dashboard** `dashboards/connect.yaml` — single-panel `type: custom, component: GoogleAnalyticsPropertyPicker`.
+3. **Manifest** (`plugin.yaml`):
+   - Bump `version: 0.1.3`.
+   - Add navigation entry "Property" (icon `Database`) pointing to `/plugin/google-analytics/connect`, positioned **before** LLM Traffic so it's the first thing operators see post-OAuth.
+   - Add dashboard entry `connect`.
+   - Add `frontend.components[]` block declaring `GoogleAnalyticsPropertyPicker` → `widget/dist/GoogleAnalyticsPropertyPicker.js`.
+   - Update `setup_checklist` text on the `oauth_connected` step to direct operators to the Property tab.
+4. **New route** `POST /properties/refresh` in `api/routes.py` — uses stored `google_refresh_token`, mints fresh access_token, re-runs `accountSummaries`, upserts `ga_properties`. Returns count + property names.
+5. **Tighten `/auth/start`** — drop the `or identity` fallback. Read `request.state.real_user_id` directly; raise `HTTPException(401, "real_user_id missing — request must carry X-Session-Token")` if missing.
+6. **Health-check version** → `"0.1.3"`.
+
+**Test plan.**
+- `cd widget && npm install` succeeds
+- `npm run typecheck` clean
+- `./build.sh` produces `widget/dist/GoogleAnalyticsPropertyPicker.js`
+- Hygiene greps pass:
+  - `grep -c ReactCurrentDispatcher widget/dist/*.js` → 0
+  - `grep -c "/api/widget-runtime/" widget/dist/*.js` → ≥ 2 per file
+  - `grep -Eoc 'from\s*"react"' widget/dist/*.js` → 0
+- `git ls-remote --tags origin` shows `v0.1.3`
+- Install v0.1.3 on nousviz.online — `load_status.routes_registered: true`
+- `health-check` returns `"version":"0.1.3"`
+- Navigation now shows: **Property | LLM Traffic | Demographics | Settings**
+- Open `/plugin/google-analytics/connect` → property dropdown renders with the GA4 properties already populated by the v0.1.2 OAuth callback
+- Pick a property → toast confirms selection → `is_selected` flag flips in `ga_properties`
+- Click **Run sync** on Settings tab → succeeds, pulls 90 days of data
+- (Negative) Clear `google_refresh_token` from credentials → "Refresh from Google" button surfaces a clear error toast, not a silent failure
+- (Negative) `/auth/start` without `real_user_id` returns 401 with the expected message (hard to provoke without core access; document only)
+
+**CHANGELOG stub.** See `CHANGELOG.md` `[0.1.3]`.
+
+---
+
 ### v0.2.0+ — Future polish (not yet ticketed)
 
 - Custom React widgets matching avizo-jira-style: TrendCards strip with sparklines + deltas (the dash1 cards have sparklines already), recharts trend chart with bars colored vs trailing average.

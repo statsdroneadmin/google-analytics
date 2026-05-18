@@ -1,0 +1,10 @@
+name: connect
+label: Property
+description: Pick the GA4 property whose data this plugin syncs.
+db_engine: postgres
+hide_period: true
+
+panels:
+  - id: ga_property_picker
+    type: custom
+    component: GoogleAnalyticsPropertyPicker

@@ -10,6 +10,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.1.3] — Property picker widget + OAuth start tightening
+
+### Added
+
+- **GA4 property picker widget** — new React component `GoogleAnalyticsPropertyPicker` rendered on a new "Property" dashboard tab (`/plugin/google-analytics/connect`). Lists every GA4 property the connected Google account has access to (grouped by account), lets the operator pick one as the sync target. Closes the v0.1.0 UI gap that left operators unable to select a property after OAuth completed.
+- **`POST /api/plugins/google-analytics/properties/refresh`** — re-runs Google's `accountSummaries` using the stored OAuth refresh token and upserts `ga_properties`. Surfaced as a "Refresh from Google" button on the Property tab; useful when the initial callback's silent summaries fetch fell short.
+- **Navigation entry "Property"** — first item in the plugin's left nav, so it's the next click after Connect-with-Google. (Order: Property → LLM Traffic → Demographics → Settings.)
+- **Widget pipeline** — new `widget/` directory: TypeScript + esbuild + the standard NousViz widget runtime bindings (`window.NousViz.widgets.apiFetch`, etc.). Bundle is committed to `widget/dist/`.
+
+### Changed
+
+- **`POST /auth/start` now hard-fails with 401 if `request.state.real_user_id` is missing**, instead of silently falling back to the auth-identity string. The fallback was the root cause of the `invalid_state` round during v0.1.2 rollout — `start_oauth_flow` expects a UUID FK to `users.id`, and an email-shaped string produced a state row that core couldn't reconcile at callback time. Future operators on instances where `real_user_id` isn't populated get a clear 401 instead of a confusing `invalid_state` redirect with no log trail.
+- **Setup checklist `oauth_connected` step** copy now directs operators to the Property tab after Connect-with-Google instead of vaguely "the Settings dropdown."
+
+### Notes
+
+- Auto-generated Settings page can't host the picker directly — core only exposes `settings_tab_footer` and `plugin_page_header` slots for plugin-shipped UI. Property selection therefore lives on its own dashboard tab. If a future core release adds a `settings_tab_body` widget slot, the picker can be lifted onto Settings and the standalone tab retired.
+
+---
+
 ## [0.1.2] — Adopt core-owned OAuth callback (B312)
 
 ### Required operator action
