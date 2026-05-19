@@ -226,9 +226,16 @@ widgets:
   # Quality-vs-engagement quadrant bubble chart (v0.1.5 — sits above the
   # existing dense table to give at-a-glance signal). Backed by
   # GET /api/plugins/google-analytics/llm-landing-pages-quality.
+  #
+  # `component:` MUST be nested under `config:` for widgets — top-level
+  # `component:` is only valid inside the `panels:` block (single-panel
+  # dashboard pattern). Putting it at the widget top level renders the
+  # whole page as "Cannot read properties of undefined (reading
+  # 'component')". Reference: plugin-beehiiv-analytics/dashboards/overview.yaml.
   - type: custom
     position: { row: 3, col: 0, width: 4 }
-    component: LLMLandingPagesQuadrant
+    config:
+      component: LLMLandingPagesQuadrant
 
   # Landing pages by LLM referrer (dash3 — full table). v0.1.4 added
   # bounce_rate + engagement_rate columns. NOTE: ga_landing_pages_daily

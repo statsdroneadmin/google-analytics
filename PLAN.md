@@ -227,6 +227,23 @@ The "All / LLM / Non-LLM" toggle the operator asked for would ideally be a filte
 
 ---
 
+### v0.1.6 — Hotfix: quadrant widget YAML shape
+
+**Ticket.** v0.1.5 shipped with `component: LLMLandingPagesQuadrant` at the top level of a `widgets:[]` entry instead of nested under `config:`. Result: LLM Traffic dashboard crashed with `Cannot read properties of undefined (reading 'component')` — the renderer reads `widget.config.component`, found `widget.config` undefined, crashed. The working pattern in `plugin-beehiiv-analytics/dashboards/overview.yaml` puts `component:` inside `config:`. Top-level `component:` only works under `panels:` (single-panel dashboard pattern used by `dashboards/connect.yaml`).
+
+**Plan.**
+1. `dashboards/llm_traffic.yaml` — wrap `component: LLMLandingPagesQuadrant` in `config:`. Leave a comment explaining the gotcha.
+2. Bump `version: 0.1.6` and health-check.
+
+**Test plan.**
+- `health-check` returns `"version":"0.1.6"`
+- LLM Traffic dashboard renders without the crash banner
+- Quadrant bubble chart appears between row-2 panels and the existing table
+
+**CHANGELOG stub.** See `CHANGELOG.md` `[0.1.6]`.
+
+---
+
 ### v0.2.0+ — Future polish (not yet ticketed)
 
 - Custom React widgets matching avizo-jira-style: TrendCards strip with sparklines + deltas (the dash1 cards have sparklines already), recharts trend chart with bars colored vs trailing average.

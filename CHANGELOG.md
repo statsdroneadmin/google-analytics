@@ -10,6 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.1.6] — Hotfix: quadrant widget YAML shape
+
+### Fixed
+
+- **LLM Traffic dashboard no longer crashes** with `Cannot read properties of undefined (reading 'component')`. The v0.1.5 quadrant panel had `component: LLMLandingPagesQuadrant` at the top level of the `widgets:[]` entry, but the renderer reads `widget.config.component`. Pattern fixed to nest `component:` inside `config:`, matching the canonical pattern in `plugin-beehiiv-analytics/dashboards/overview.yaml`. Top-level `component:` is only valid inside the `panels:` block (single-panel dashboards like `dashboards/connect.yaml`).
+
+### Notes
+
+- No widget rebuild needed — the bundle is unchanged; only the manifest pointer moved.
+
+---
+
 ## [0.1.5] — Landing-page quality quadrant widget
 
 ### Added
