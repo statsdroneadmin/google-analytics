@@ -244,7 +244,43 @@ The "All / LLM / Non-LLM" toggle the operator asked for would ideally be a filte
 
 ---
 
-### v0.2.0+ — Future polish (not yet ticketed)
+### v0.1.7 — SEO milestone Phase 0: sync expansion (data groundwork)
+
+**Ticket.** Operator dropped `~/devhub/ga4_seo_dashboard_ideas.md` — a 10-dashboard GA4-only SEO roadmap (organic landing-page performance, content quality/decay, SEO funnel, topic clusters, conversion intelligence, engagement depth, returning visitors, device/UX, anomalies). Decision (2026-05-23): build these as **dashboards inside this plugin** (not a separate plugin — reuses OAuth/sync/schema). Operator's GA4 is an **affiliate property with no revenue tracking**, so `key_events` is the value metric throughout — skip `totalRevenue` and all revenue-shaped panels.
+
+Phase 0 is data groundwork: the existing `ga_sessions_daily` cube can't carry the SEO metrics (it already has 7 dims + 7 metrics; GA4's Data API caps a report at 9 dims / 10 metrics, and the SEO dims+metrics would exceed the metric cap). So add a **second SEO-tuned report + table** alongside the existing cube. Zero regression risk to the working LLM dashboards. No new dashboards in this release — those are Phase 1+ (v0.2.0+).
+
+**Plan.**
+1. **Migration `002_seo_landing.sql`** (+ `_down`): new table `ga_seo_landing_daily`.
+   - Dimensions (PK): `property_id, date, landing_page, channel_group, device_category, new_vs_returning`.
+   - Metrics, all stored as **sum-able base values** so dashboard SQL can derive ratios correctly (never store pre-computed averages we'd have to re-average): `sessions, engaged_sessions, key_events, user_engagement_duration` (total seconds), `screen_page_views, scrolled_users, total_users, new_users`, plus `bounce_rate` (GA4 ratio, sessions-weighted in SQL like the existing cube).
+   - Indexes: `(property_id, date DESC)` and a partial index on `channel_group` for the dominant organic filter.
+2. **Sync** (`src/google_analytics_sync.py`): after the existing LLM report + rollup, run a **second `run_report`** with:
+   - `SEO_DIMENSIONS = ["date","landingPage","sessionDefaultChannelGroup","deviceCategory","newVsReturning"]`
+   - `SEO_METRICS = ["sessions","engagedSessions","keyEvents","userEngagementDuration","screenPageViews","scrolledUsers","bounceRate","totalUsers","newUsers"]`
+   - Same date window as the main report; upsert into `ga_seo_landing_daily`.
+   - **Wrap the SEO report in try/except** (GA4 system boundary): `landingPage` × `newVsReturning` × `scrolledUsers` is an unproven combo that may return a GA4 "incompatible dimensions/metrics" error. If it fails, log a clear warning + record `seo_report_error` in `ga_sync_state` and continue — the LLM sync must not break. Sync logs surface in `/system/logs` (source=sync), so the operator can see the failure.
+3. **Manifest** — register `ga_seo_landing_daily` in `databases.postgres.tables`; bump `version: 0.1.7`.
+4. **Health-check** — bump to `"0.1.7"`, add `seo_rows_count`.
+
+**Test plan.**
+- `git ls-remote --tags origin` shows `v0.1.7`
+- Install v0.1.7, run migration (operator may need to re-run the migration / reinstall)
+- **Run a sync, then watch `/system/logs` (source=sync)**: confirm no `seo_report_error`. If GA4 returns an incompatibility error, the warning will name the offending combo — we drop/split the metric in a follow-up.
+- `health-check` → `"version":"0.1.7"`, `seo_rows_count > 0`
+- Spot-check `ga_seo_landing_daily`: `SELECT channel_group, count(*) FROM ga_seo_landing_daily GROUP BY 1` shows expected channels incl. "Organic Search"
+- Confirm scroll data is non-zero IF the GA4 property has enhanced-measurement "scroll" enabled (else `scrolled_users` will be 0 — caveat, not a bug)
+- **Re-sync caveat**: new table is empty until a sync runs; the first sync backfills 90 days into it
+
+**Caveats / known follow-ups.**
+- `scrolledUsers` requires GA4 Enhanced Measurement "scroll" event (on by default). If disabled, scroll dashboards will be empty.
+- Bounce-rate display inconsistency carried from v0.1.4: GA4 `bounceRate` is a 0–1 ratio, but the LLM landing-pages table shows it raw under a "(%)" header (e.g. 0.13 = 13%). Engagement rate is correctly ×100. Worth a small display-consistency fix in a patch — tracked here, not fixed in Phase 0.
+
+**CHANGELOG stub.** See `CHANGELOG.md` `[0.1.7]`.
+
+---
+
+### v0.2.0+ — SEO dashboards (Phase 1+) and other polish (not yet ticketed)
 
 - Custom React widgets matching avizo-jira-style: TrendCards strip with sparklines + deltas (the dash1 cards have sparklines already), recharts trend chart with bars colored vs trailing average.
 - World-map widget for Sessions-by-country (currently a horizontal bar — dash4 shows a bubble map).

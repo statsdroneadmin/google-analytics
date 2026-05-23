@@ -10,6 +10,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.1.7] — SEO milestone Phase 0: sync expansion
+
+First step of the GA4 SEO dashboard milestone (see `ga4_seo_dashboard_ideas.md`). This release is **data groundwork only — no new dashboards yet**.
+
+### Added
+
+- **New table `ga_seo_landing_daily`** (migration 002) — a second, SEO-tuned daily fact table alongside `ga_sessions_daily`. Dimensions: date × landing page × channel group × device × new-vs-returning. Metrics (all sum-able base values so dashboards derive ratios correctly): sessions, engaged sessions, key events, user engagement duration, screen page views, scrolled users, total users, new users, bounce rate.
+- **Second `runReport` in the sync** populates the new table over the same date window as the main report. This unblocks the SEO dashboards coming in v0.2.0+: organic landing-page performance, content quality/decay, topic clusters, device/UX, returning visitors, anomalies.
+- **`seo_rows_count`** added to the `/health-check` response.
+
+### Why a separate table
+
+The existing `ga_sessions_daily` cube is already at 7 dimensions + 7 metrics. GA4's Data API caps a single report at 9 dimensions / 10 metrics, and the SEO dimensions + metrics would exceed the metric cap. A separate report/table also means **zero regression risk** to the working LLM Traffic / Non-LLM / Demographics dashboards.
+
+### Operator notes
+
+- **A re-sync is required** to populate the new table — it's empty until the first sync after upgrade runs (backfills 90 days).
+- The SEO report is **non-fatal**: if GA4 rejects the dimension/metric combo (the `landingPage × newVsReturning × scrolledUsers` mix is unproven), the sync logs a warning, records `seo_report_error` in sync state, and continues — the LLM cube still syncs. Watch `/system/logs` (source=sync) after the first sync.
+- **Scroll depth** (`scrolled_users`) requires GA4 Enhanced Measurement "scroll" to be enabled (on by default). If disabled, scroll columns will read 0 — a config gap, not a plugin bug.
+- This property has **no revenue tracking** (affiliate site), so `key_events` is the value metric across all SEO work — no revenue columns were added.
+
+---
+
 ## [0.1.6] — Hotfix: quadrant widget YAML shape
 
 ### Fixed

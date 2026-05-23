@@ -12,7 +12,7 @@
 
 name: google-analytics
 display_name: Google Analytics
-version: 0.1.6
+version: 0.1.7
 description: >
   Google Analytics 4 (GA4) traffic + LLM referrer analytics. Connects via
   OAuth, syncs daily session metrics with country / device / landing page /
@@ -144,6 +144,7 @@ databases:
       - ga_oauth_state          # deprecated since v0.1.2 — core owns state storage (B312); table kept to avoid migration churn, drop in a follow-up release
       - ga_sessions_daily
       - ga_landing_pages_daily
+      - ga_seo_landing_daily     # v0.1.7 — SEO milestone Phase 0 (migration 002)
       - ga_sync_state
 
 

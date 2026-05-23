@@ -72,6 +72,29 @@ METRICS = [
     "bounceRate",
 ]
 
+# SEO-tuned report (v0.1.7, Phase 0). Separate from the LLM cube above
+# because GA4 caps a report at 9 dimensions / 10 metrics and the combined
+# set would exceed it. Populates ga_seo_landing_daily. All metrics are
+# sum-able base values — ratios are derived in dashboard SQL.
+SEO_DIMENSIONS = [
+    "date",
+    "landingPage",
+    "sessionDefaultChannelGroup",
+    "deviceCategory",
+    "newVsReturning",
+]
+SEO_METRICS = [
+    "sessions",
+    "engagedSessions",
+    "keyEvents",
+    "userEngagementDuration",
+    "screenPageViews",
+    "scrolledUsers",
+    "totalUsers",
+    "newUsers",
+    "bounceRate",
+]
+
 
 class GoogleAnalyticsSync(BaseSyncScript):
     plugin_id = PLUGIN_SLUG
@@ -153,15 +176,141 @@ class GoogleAnalyticsSync(BaseSyncScript):
         # 7. Roll up landing pages
         self._rollup_landing_pages(property_id, start_date, end_date)
 
-        # 8. Sync state checkpoint
+        # 8. SEO report (Phase 0) — second runReport into ga_seo_landing_daily.
+        # Non-fatal: a GA4 incompatible-dimensions/metrics error here must
+        # not lose the LLM cube we already wrote above.
+        seo_rows_written = self._sync_seo_landing(client, property_id, start_date, end_date)
+
+        # 9. Sync state checkpoint
         self._update_sync_state({
             "last_sync_date": end_date.isoformat(),
             "rows_written": rows_written,
+            "seo_rows_written": seo_rows_written,
             "completed_at": datetime.now(timezone.utc).isoformat(),
         })
 
-        log_event("info", f"GA sync complete: {rows_written} rows for property {property_id}")
-        return {"property_id": property_id, "rows_written": rows_written, "rows_returned": len(rows)}
+        log_event(
+            "info",
+            f"GA sync complete: {rows_written} session rows, {seo_rows_written} SEO rows for property {property_id}",
+        )
+        return {
+            "property_id": property_id,
+            "rows_written": rows_written,
+            "rows_returned": len(rows),
+            "seo_rows_written": seo_rows_written,
+        }
+
+    # ── SEO landing report (Phase 0) ─────────────────────────────────────
+
+    def _sync_seo_landing(
+        self, client: DataClient, property_id: str, start_date: date, end_date: date
+    ) -> int:
+        """Run the SEO-tuned report and upsert into ga_seo_landing_daily.
+
+        Wrapped so a GA4 'incompatible dimensions/metrics' error (the
+        landingPage × newVsReturning × scrolledUsers combo is unproven on
+        arbitrary properties) degrades to a logged warning instead of
+        failing the whole sync. The error is recorded in ga_sync_state so
+        it's visible without scraping logs.
+        """
+        try:
+            report = client.run_report(
+                property_id=property_id,
+                dimensions=SEO_DIMENSIONS,
+                metrics=SEO_METRICS,
+                date_ranges=[{"startDate": start_date.isoformat(), "endDate": end_date.isoformat()}],
+            )
+        except GoogleAnalyticsError as e:
+            log_event(
+                "warning",
+                "SEO report failed — leaving ga_seo_landing_daily unchanged this run",
+                detail={"error": str(e), "status": e.status_code},
+            )
+            self._record_seo_error(str(e))
+            return 0
+
+        rows = report.get("rows") or []
+        log_event("info", f"SEO report returned {len(rows)} rows")
+        heartbeat(progress={"phase": "seo_report_fetched", "rows": len(rows)})
+
+        written = 0
+        for batch in self._batches(rows, size=500):
+            if check_cancelled():
+                return written
+            self._upsert_seo_batch(property_id, batch)
+            written += len(batch)
+        return written
+
+    def _upsert_seo_batch(self, property_id: str, rows: list[dict[str, Any]]) -> None:
+        with get_pg_conn() as conn:
+            cur = conn.cursor()
+            for row in rows:
+                dims = [d.get("value", "") for d in row.get("dimensionValues") or []]
+                mets = [m.get("value", "") for m in row.get("metricValues") or []]
+                while len(dims) < len(SEO_DIMENSIONS):
+                    dims.append("")
+                while len(mets) < len(SEO_METRICS):
+                    mets.append("0")
+
+                date_str, landing_page, channel_group, device_category, new_vs_returning = dims[:5]
+                try:
+                    parsed_date = datetime.strptime(date_str, "%Y%m%d").date()
+                except ValueError:
+                    continue
+
+                cur.execute(
+                    """
+                    INSERT INTO ga_seo_landing_daily (
+                        property_id, date, landing_page, channel_group,
+                        device_category, new_vs_returning,
+                        sessions, engaged_sessions, key_events,
+                        user_engagement_duration, screen_page_views, scrolled_users,
+                        total_users, new_users, bounce_rate, last_synced_at
+                    ) VALUES (
+                        %s, %s, %s, %s,
+                        %s, %s,
+                        %s, %s, %s,
+                        %s, %s, %s,
+                        %s, %s, %s, now()
+                    )
+                    ON CONFLICT (property_id, date, landing_page, channel_group,
+                                 device_category, new_vs_returning)
+                    DO UPDATE SET
+                        sessions                 = EXCLUDED.sessions,
+                        engaged_sessions         = EXCLUDED.engaged_sessions,
+                        key_events               = EXCLUDED.key_events,
+                        user_engagement_duration = EXCLUDED.user_engagement_duration,
+                        screen_page_views        = EXCLUDED.screen_page_views,
+                        scrolled_users           = EXCLUDED.scrolled_users,
+                        total_users              = EXCLUDED.total_users,
+                        new_users                = EXCLUDED.new_users,
+                        bounce_rate              = EXCLUDED.bounce_rate,
+                        last_synced_at           = now()
+                    """,
+                    (
+                        property_id, parsed_date, landing_page, channel_group,
+                        device_category, new_vs_returning,
+                        _safe_int(mets[0]), _safe_int(mets[1]), _safe_int(mets[2]),
+                        _safe_float(mets[3]), _safe_int(mets[4]), _safe_int(mets[5]),
+                        _safe_int(mets[6]), _safe_int(mets[7]), _safe_float(mets[8]),
+                    ),
+                )
+            conn.commit()
+
+    def _record_seo_error(self, message: str) -> None:
+        with get_pg_conn() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO ga_sync_state (key, value, updated_at)
+                VALUES ('seo_report_error', %s::jsonb, now())
+                ON CONFLICT (key) DO UPDATE SET
+                    value = EXCLUDED.value,
+                    updated_at = now()
+                """,
+                (json.dumps({"error": message, "at": datetime.now(timezone.utc).isoformat()}),),
+            )
+            conn.commit()
 
     # ── Database helpers ─────────────────────────────────────────────────
 

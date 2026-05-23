@@ -99,16 +99,19 @@ def health_check(_: str = Depends(_require_analyst)) -> dict[str, Any]:
             (props_n,) = cur.fetchone()
             cur.execute("SELECT count(*) FROM ga_sessions_daily")
             (rows_n,) = cur.fetchone()
+            cur.execute("SELECT count(*) FROM ga_seo_landing_daily")
+            (seo_rows_n,) = cur.fetchone()
             cur.execute("""
                 SELECT property_id FROM ga_properties WHERE is_selected LIMIT 1
             """)
             sel = cur.fetchone()
         return {
             "plugin": PLUGIN_SLUG,
-            "version": "0.1.6",
+            "version": "0.1.7",
             "ok": True,
             "properties_count": props_n,
             "sessions_rows_count": rows_n,
+            "seo_rows_count": seo_rows_n,
             "selected_property_id": sel[0] if sel else None,
             "as_of": _now_iso(),
         }
