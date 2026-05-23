@@ -12,7 +12,7 @@
 
 name: google-analytics
 display_name: Google Analytics
-version: 0.1.7
+version: 0.2.0
 description: >
   Google Analytics 4 (GA4) traffic + LLM referrer analytics. Connects via
   OAuth, syncs daily session metrics with country / device / landing page /
@@ -163,6 +163,9 @@ navigation:
   - label: Demographics
     href: /plugin/google-analytics/demographics
     icon: Globe
+  - label: Organic Pages
+    href: /plugin/google-analytics/organic_landing
+    icon: Search
   - label: Settings
     href: /plugin/google-analytics/settings
     icon: Settings
@@ -183,6 +186,9 @@ dashboards:
   - name: demographics
     label: Demographics
     file: dashboards/demographics.yaml
+  - name: organic_landing
+    label: Organic Pages
+    file: dashboards/organic_landing.yaml
 
 
 # Frontend components ─────────────────────────────────────────────────────────

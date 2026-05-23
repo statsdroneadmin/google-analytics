@@ -1,0 +1,224 @@
+name: organic_landing
+label: Organic Pages
+description: Organic-search landing-page performance — sessions, engagement, conversions, scroll, returning visitors (GA4 SEO idea #1).
+db_engine: postgres
+hide_period: true
+
+# SEO Phase 1. Reads ga_seo_landing_daily (v0.1.7), filtered to
+# channel_group = 'Organic Search'. All ratios derived from sum-able base
+# metrics. Conversions = key_events (affiliate property, no revenue).
+
+panels:
+  - id: organic_sessions
+    type: stat
+    label: Organic sessions
+    query: |
+      SELECT COALESCE(SUM(sessions), 0)::int AS value
+      FROM ga_seo_landing_daily
+      WHERE channel_group = 'Organic Search'
+        AND date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+  - id: organic_engaged_sessions
+    type: stat
+    label: Engaged sessions
+    query: |
+      SELECT COALESCE(SUM(engaged_sessions), 0)::int AS value
+      FROM ga_seo_landing_daily
+      WHERE channel_group = 'Organic Search'
+        AND date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+  - id: organic_engagement_rate
+    type: stat
+    label: Engagement rate (%)
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          COALESCE(SUM(engaged_sessions), 0)::numeric AS engaged,
+          NULLIF(SUM(sessions), 0)::numeric AS sess
+        FROM ga_seo_landing_daily
+        WHERE channel_group = 'Organic Search'
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN sess IS NULL THEN NULL
+                  ELSE ROUND((engaged / sess) * 100, 2) END AS value
+      FROM d
+    fallback_empty: true
+
+  - id: organic_avg_engagement_time
+    type: stat
+    label: Avg engagement time (sec)
+    query: |
+      WITH d AS (
+        SELECT
+          SUM(user_engagement_duration) AS dur,
+          NULLIF(SUM(sessions), 0)::numeric AS sess
+        FROM ga_seo_landing_daily
+        WHERE channel_group = 'Organic Search'
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN sess IS NULL THEN NULL
+                  ELSE ROUND(dur / sess, 1) END AS value
+      FROM d
+    fallback_empty: true
+
+  - id: organic_conversions
+    type: stat
+    label: Conversions (key events)
+    query: |
+      SELECT COALESCE(SUM(key_events), 0)::int AS value
+      FROM ga_seo_landing_daily
+      WHERE channel_group = 'Organic Search'
+        AND date >= CURRENT_DATE - INTERVAL '30 days'
+    fallback_empty: true
+
+  - id: organic_conversion_rate
+    type: stat
+    label: Conversion rate (%)
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          COALESCE(SUM(key_events), 0)::numeric AS keys,
+          NULLIF(SUM(sessions), 0)::numeric AS sess
+        FROM ga_seo_landing_daily
+        WHERE channel_group = 'Organic Search'
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN sess IS NULL THEN NULL
+                  ELSE ROUND((keys / sess) * 100, 2) END AS value
+      FROM d
+    fallback_empty: true
+
+  - id: organic_returning_pct
+    type: stat
+    label: Returning users (%)
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          (COALESCE(SUM(total_users), 0) - COALESCE(SUM(new_users), 0))::numeric AS returning,
+          NULLIF(SUM(total_users), 0)::numeric AS users
+        FROM ga_seo_landing_daily
+        WHERE channel_group = 'Organic Search'
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN users IS NULL THEN NULL
+                  ELSE ROUND((returning / users) * 100, 1) END AS value
+      FROM d
+    fallback_empty: true
+
+  - id: organic_scroll_rate
+    type: stat
+    label: Scroll rate (%)
+    format: percent
+    query: |
+      WITH d AS (
+        SELECT
+          COALESCE(SUM(scrolled_users), 0)::numeric AS scrolled,
+          NULLIF(SUM(total_users), 0)::numeric AS users
+        FROM ga_seo_landing_daily
+        WHERE channel_group = 'Organic Search'
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+      )
+      SELECT CASE WHEN users IS NULL THEN NULL
+                  ELSE ROUND((scrolled / users) * 100, 1) END AS value
+      FROM d
+    fallback_empty: true
+
+
+widgets:
+  # Top organic landing pages by sessions.
+  - type: bar_chart
+    position: { row: 1, col: 0, width: 2 }
+    config:
+      title: Top organic landing pages (top 25, last 30 days)
+      custom_sql: |
+        SELECT
+          landing_page,
+          SUM(sessions)::int AS sessions
+        FROM ga_seo_landing_daily
+        WHERE channel_group = 'Organic Search'
+          AND landing_page != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY landing_page
+        ORDER BY sessions DESC
+        LIMIT 25
+      x: landing_page
+      y: [sessions]
+      labels: ["Sessions"]
+      fallback_empty: true
+
+  # Organic daily sessions trend.
+  - type: line_chart
+    position: { row: 1, col: 2, width: 2 }
+    config:
+      title: Organic daily sessions trend (last 90 days)
+      custom_sql: |
+        SELECT
+          to_char(date, 'YYYY-MM-DD') AS day,
+          SUM(sessions)::int          AS sessions
+        FROM ga_seo_landing_daily
+        WHERE channel_group = 'Organic Search'
+          AND date >= CURRENT_DATE - INTERVAL '90 days'
+        GROUP BY date
+        ORDER BY date
+      x: day
+      y: [sessions]
+      labels: ["Sessions"]
+      fallback_empty: true
+
+  # Headline: sortable organic landing-page performance table. Find
+  # traffic pages (high sessions), converting pages (high conversion
+  # rate), weak pages (low engagement), hidden gems (high engagement +
+  # conversion, modest sessions).
+  - type: table
+    position: { row: 2, col: 0, width: 4 }
+    config:
+      title: Organic landing page performance (last 30 days)
+      custom_sql: |
+        SELECT
+          landing_page,
+          SUM(sessions)::int                                      AS sessions,
+          SUM(engaged_sessions)::int                              AS engaged_sessions,
+          ROUND(
+            SUM(engaged_sessions)::numeric / NULLIF(SUM(sessions), 0) * 100,
+            1
+          )                                                       AS engagement_rate,
+          ROUND(
+            SUM(user_engagement_duration) / NULLIF(SUM(sessions), 0),
+            1
+          )                                                       AS avg_engagement_time,
+          SUM(key_events)::int                                    AS conversions,
+          ROUND(
+            SUM(key_events)::numeric / NULLIF(SUM(sessions), 0) * 100,
+            2
+          )                                                       AS conversion_rate,
+          ROUND(
+            SUM(scrolled_users)::numeric / NULLIF(SUM(total_users), 0) * 100,
+            1
+          )                                                       AS scroll_rate,
+          ROUND(
+            (SUM(total_users) - SUM(new_users))::numeric / NULLIF(SUM(total_users), 0) * 100,
+            1
+          )                                                       AS returning_pct
+        FROM ga_seo_landing_daily
+        WHERE channel_group = 'Organic Search'
+          AND landing_page != ''
+          AND date >= CURRENT_DATE - INTERVAL '30 days'
+        GROUP BY landing_page
+        ORDER BY sessions DESC
+        LIMIT 200
+      columns:
+        - { field: landing_page,         label: "Landing page" }
+        - { field: sessions,             label: "Sessions" }
+        - { field: engaged_sessions,     label: "Engaged sessions" }
+        - { field: engagement_rate,      label: "Engagement rate (%)" }
+        - { field: avg_engagement_time,  label: "Avg engagement time (sec)" }
+        - { field: conversions,          label: "Conversions" }
+        - { field: conversion_rate,      label: "Conversion rate (%)" }
+        - { field: scroll_rate,          label: "Scroll rate (%)" }
+        - { field: returning_pct,        label: "Returning (%)" }
+      fallback_empty: true

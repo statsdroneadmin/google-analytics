@@ -10,6 +10,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ---
 
+## [0.2.0] — SEO Phase 1: Organic Landing Page Performance dashboard
+
+First SEO dashboard, built on the `ga_seo_landing_daily` table from v0.1.7. Scoped to organic search traffic (`channel_group = 'Organic Search'`).
+
+### Added
+
+- **New "Organic Pages" dashboard tab** (`/plugin/google-analytics/organic_landing`):
+  - **8 KPI tiles** (last 30 days, organic): Organic sessions · Engaged sessions · Engagement rate · Avg engagement time · Conversions (key events) · Conversion rate · Returning users % · Scroll rate %.
+  - **Top organic landing pages** bar chart (top 25 by sessions).
+  - **Organic landing-page performance table** — the headline view. Per landing page: sessions, engaged sessions, engagement rate, avg engagement time, conversions, conversion rate, scroll rate, returning %. Sortable for spotting traffic pages, converting pages, weak pages, and hidden gems.
+  - **Organic daily sessions trend** line chart (90 days).
+- All rates derived in SQL from the sum-able base metrics, so no double-averaging.
+
+### Notes
+
+- **Conversions = `key_events`** throughout (affiliate property, no revenue).
+- **Depends on the v0.1.7 SEO sync having run.** If `ga_seo_landing_daily` is empty (no sync yet, or the SEO report errored against your property), the dashboard renders empty until a clean sync populates it. Check `health-check.seo_rows_count`.
+- **Scroll rate** depends on GA4 Enhanced Measurement "scroll" being enabled; reads 0 if not.
+
+---
+
 ## [0.1.7] — SEO milestone Phase 0: sync expansion
 
 First step of the GA4 SEO dashboard milestone (see `ga4_seo_dashboard_ideas.md`). This release is **data groundwork only — no new dashboards yet**.

@@ -280,7 +280,38 @@ Phase 0 is data groundwork: the existing `ga_sessions_daily` cube can't carry th
 
 ---
 
-### v0.2.0+ — SEO dashboards (Phase 1+) and other polish (not yet ticketed)
+### v0.2.0 — SEO Phase 1: Organic Landing Page Performance dashboard
+
+**Ticket.** First SEO dashboard (idea #1 from `ga4_seo_dashboard_ideas.md`), built on the `ga_seo_landing_daily` table from v0.1.7. The headline "decision dashboard": a sortable organic landing-page performance table plus KPI tiles, scoped to `channel_group = 'Organic Search'`. Goal — surface traffic pages, conversion pages, weak-converting pages, and hidden gems. No revenue (affiliate property), so `key_events` is the conversion/value metric.
+
+**Plan.**
+1. **New dashboard** `dashboards/organic_landing.yaml`:
+   - KPI tiles (Organic Search, last 30 days): Organic sessions · Engaged sessions · Engagement rate % · Avg engagement time (sec) · Conversions (key_events) · Conversion rate % · Returning users % · Scroll rate %.
+   - Bar chart: Top organic landing pages by sessions (top 25).
+   - **Headline sortable table**: per landing page — sessions, engaged sessions, engagement rate, avg engagement time, conversions, conversion rate, scroll rate, returning %.
+   - Line chart: Organic daily sessions trend (90 days).
+   - All ratios derived in SQL from the sum-able base metrics (engagement rate = engaged/sessions, avg engagement time = user_engagement_duration/sessions, scroll rate = scrolled_users/total_users, returning % = (total_users-new_users)/total_users, conversion rate = key_events/sessions).
+2. **Manifest**: bump `version: 0.2.0`; add nav entry "Organic Pages" (icon `Search`) after Demographics; add `organic_landing` dashboard entry.
+3. **Health-check** → `"0.2.0"`.
+
+**Test plan.**
+- YAML parses
+- `git ls-remote --tags origin` shows `v0.2.0`
+- Install v0.2.0 → `health-check` `"version":"0.2.0"`
+- Nav shows "Organic Pages"
+- **Depends on v0.1.7 SEO sync having populated `ga_seo_landing_daily`** — if `seo_rows_count = 0`, the dashboard renders empty (fallback_empty) until a clean sync runs
+- KPI tiles populate; engagement rate / conversion rate / returning % / scroll rate all fall in 0–100% range
+- Table sorts by sessions; spot-check a known landing page against the LLM table where they overlap (organic ≠ LLM, so not identical, but sanity)
+
+**Caveat.** Returning-users and scroll metrics depend on GA4 data quality (new_vs_returning attribution; Enhanced Measurement scroll). If scroll is disabled, scroll-rate column reads 0.
+
+**CHANGELOG stub.** See `CHANGELOG.md` `[0.2.0]`.
+
+---
+
+### v0.2.x+ — Remaining SEO dashboards & polish (not yet ticketed)
+
+Remaining roadmap dashboards (build order TBD with operator): #3 Content Decay, #5 Topic Clusters, #6 Conversion Intelligence (scatter), #9 Device & UX, #10 Anomaly. Plus:
 
 - Custom React widgets matching avizo-jira-style: TrendCards strip with sparklines + deltas (the dash1 cards have sparklines already), recharts trend chart with bars colored vs trailing average.
 - World-map widget for Sessions-by-country (currently a horizontal bar — dash4 shows a bubble map).
