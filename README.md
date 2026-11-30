@@ -48,7 +48,7 @@ NousViz core v0.9.5.9 (ticket B204) requires a per-repo deploy key. A single `gi
 
 Set this up via **Settings → Deploy Keys → Add deploy key** in the NousViz admin UI. Paste the private key, set the repo URL exactly, click the row's **Test** button to confirm. If you skip this step or use a key registered for a different repo, the install / update flow fails with `Permission denied (publickey)` and a `/system/logs` entry pointing you here.
 
-Full walkthrough: see `docs/12-installing-on-nousviz.md` Step 1 in the [nousviz-plugin-authoring](https://github.com/JoeHatch/nousviz-plugin-authoring) guide.
+Full walkthrough: see `docs/12-installing-on-nousviz.md` Step 1 in the [nousviz-plugin-authoring](https://github.com/nousviz/nousviz-plugin-authoring) guide.
 
 ### When something goes wrong
 
