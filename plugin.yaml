@@ -12,7 +12,7 @@
 
 name: google-analytics
 display_name: Google Analytics
-version: 0.2.0
+version: 0.2.1
 description: >
   Google Analytics 4 (GA4) traffic + LLM referrer analytics. Connects via
   OAuth, syncs daily session metrics with country / device / landing page /

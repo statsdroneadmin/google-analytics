@@ -99,14 +99,14 @@ panels:
     query: |
       WITH d AS (
         SELECT
-          (COALESCE(SUM(total_users), 0) - COALESCE(SUM(new_users), 0))::numeric AS returning,
+          (COALESCE(SUM(total_users), 0) - COALESCE(SUM(new_users), 0))::numeric AS returning_users,
           NULLIF(SUM(total_users), 0)::numeric AS users
         FROM ga_seo_landing_daily
         WHERE channel_group = 'Organic Search'
           AND date >= CURRENT_DATE - INTERVAL '30 days'
       )
       SELECT CASE WHEN users IS NULL THEN NULL
-                  ELSE ROUND((returning / users) * 100, 1) END AS value
+                  ELSE ROUND((returning_users / users) * 100, 1) END AS value
       FROM d
     fallback_empty: true
 

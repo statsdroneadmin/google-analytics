@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 (Draft your CHANGELOG entry here BEFORE writing code. See `PLAN.md` for the SOP.)
 
+## [0.2.1] — Fix: Returning-users tile crashed the Organic Pages dashboard
+
+### Fixed
+
+- **`organic_returning_pct` panel failed with a SQL syntax error** — the CTE
+  aliased a column as `returning`, a reserved SQL keyword, so the panel (and
+  with it the tile on the Organic Pages dashboard) never rendered since
+  v0.2.0. Alias renamed to `returning_users`. Found by running every
+  dashboard panel against a real Postgres 16 scratch database; all 25 panels
+  across the five dashboards now execute, and both migrations apply up and
+  down.
+
 ---
 
 ## [0.2.0] — SEO Phase 1: Organic Landing Page Performance dashboard
