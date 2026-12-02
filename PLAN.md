@@ -62,9 +62,9 @@ Dashboard mockups in `~/devhub/sdk-plugins/google-analytics-dashboard/dash1-5.jp
 
 **Ticket.** NousViz core v0.10.3 shipped B312: a public, core-owned OAuth callback at `GET /api/oauth/callback/{plugin_slug}`. The route is on core's middleware allowlist + RBAC public list, so Google's redirect lands without a session token. Core validates state (single-use, slug-bound, 10-min TTL, hashed in DB), imports the plugin's declared `callback_handler`, calls it, stores returned credentials in core's encrypted `credentials` table, then 302s to the `return_to` minted at flow start. Failure UX is a 302 to `return_to` with `?oauth_error=<code>` (`invalid_request | invalid_state | provider_error | no_handler | handler_failed`).
 
-This replaces v0.1.1's `/auth/finish` paste-URL workaround AND the original `/auth/callback` route. Both made obsolete by B312. Per Joe's note, the live auth code from the in-flight v0.1.1 attempt is already dead (Google considers it consumed) — operator re-clicks "Connect with Google" after v0.1.2 installs.
+This replaces v0.1.1's `/auth/finish` paste-URL workaround AND the original `/auth/callback` route. Both made obsolete by B312. Per the previous developer's note, the live auth code from the in-flight v0.1.1 attempt is already dead (Google considers it consumed) — operator re-clicks "Connect with Google" after v0.1.2 installs.
 
-Also note: Joe flagged that the curl example drafted earlier used `-b "session=..."` cookie auth; that path was removed from core for CSRF reasons — session auth is `X-Session-Token` header only. The cookie example is moot here because the route it targeted is being deleted in this release.
+Also note: the previous developer flagged that the curl example drafted earlier used `-b "session=..."` cookie auth; that path was removed from core for CSRF reasons — session auth is `X-Session-Token` header only. The cookie example is moot here because the route it targeted is being deleted in this release.
 
 **Plan.**
 1. **Manifest** (`plugin.yaml`):
@@ -111,7 +111,7 @@ Also note: Joe flagged that the curl example drafted earlier used `-b "session=.
 
 Auto-generated Settings page has no widget injection slot (only `settings_tab_footer` + `plugin_page_header` per `plugin-skeleton`), so the picker lives on a new dashboard reached from nav.
 
-Also bundling Joe's `real_user_id` tightening (per [[oauth-user-id-shape]] memory): the latent `or identity` fallback in `/auth/start` was the root cause of the `invalid_state` round during the v0.1.2 rollout. One small Python change kills the silent-failure mode.
+Also bundling the previous developer's `real_user_id` tightening (per [[oauth-user-id-shape]] memory): the latent `or identity` fallback in `/auth/start` was the root cause of the `invalid_state` round during the v0.1.2 rollout. One small Python change kills the silent-failure mode.
 
 **Plan.**
 1. **Widget pipeline** — new `widget/` directory modeled exactly on `~/devhub/sdk-plugins/plugin-avizo-jira/widget/`:

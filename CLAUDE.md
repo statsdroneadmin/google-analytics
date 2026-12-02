@@ -2,7 +2,7 @@
 
 Agent contract for Claude Code working inside this NousViz plugin repo.
 
-This plugin was scaffolded from the [nousviz-plugin-authoring](https://github.com/JoeHatch/nousviz-plugin-authoring) guide. The full docs (manifest reference, route patterns, dashboard panel types, widget pipeline, SOP, security, gotchas) live in that repo. Read the docs you need before changing the matching surface — they're authoritative.
+This plugin was scaffolded from the [nousviz-plugin-authoring](https://github.com/nousviz/nousviz-plugin-authoring) guide. The full docs (manifest reference, route patterns, dashboard panel types, widget pipeline, SOP, security, gotchas) live in that repo. Read the docs you need before changing the matching surface — they're authoritative.
 
 This file is the short list of rules that apply specifically when writing code in this plugin.
 
@@ -25,7 +25,7 @@ Reference: `docs/08-sop-and-discipline.md` in the parent guide.
 
 ### Only import names that exist in the parent guide's `docs/sdk-surface.md`
 
-Plugin code can only import from `nousviz_sdk` (and submodules). The complete public API is documented in `docs/sdk-surface.md` in the parent [`nousviz-plugin-authoring`](https://github.com/JoeHatch/nousviz-plugin-authoring) repo — every function, class, and submodule is listed with its signature.
+Plugin code can only import from `nousviz_sdk` (and submodules). The complete public API is documented in `docs/sdk-surface.md` in the parent [`nousviz-plugin-authoring`](https://github.com/nousviz/nousviz-plugin-authoring) repo — every function, class, and submodule is listed with its signature.
 
 **If a name doesn't appear in that doc, it doesn't exist.** Don't invent SDK names from pattern-matching other libraries. Common hallucinations:
 
@@ -241,4 +241,4 @@ When working on this plugin, the parent guide's docs are the reference:
 - Data catalog + manifest drift (v0.9.5.3+) → `docs/13-catalog-and-datasets.md`
 - When something breaks → `docs/appendix-gotchas.md` (search by G-N)
 
-The guide repo is at https://github.com/JoeHatch/nousviz-plugin-authoring.
+The guide repo is at https://github.com/nousviz/nousviz-plugin-authoring.
